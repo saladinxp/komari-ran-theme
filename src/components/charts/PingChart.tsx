@@ -1,5 +1,4 @@
-import { memo } from 'react'
-import { useCallback } from 'react'
+import { memo, useCallback } from 'react'
 import { useElementWidth } from '@/hooks/useElementWidth'
 import {
   ChartTooltipOverlay,
@@ -7,8 +6,10 @@ import {
   useChartTooltip,
   type TooltipPoint,
 } from './ChartTooltip'
+import { linePath, nearestReading, seriesMax, seriesRuns, type Point } from './seriesPath'
 
 interface Series {
+  /** One reading per bucket; NaN where the target was not probed. */
   data: number[]
   label?: string
 }
@@ -63,9 +64,7 @@ function PingChart_({
   const computedYMax =
     yMax ??
     (() => {
-      let m = 0
-      for (const s of series) for (const v of s.data) if (v > m) m = v
-      m = Math.max(50, m * 1.2)
+      const m = Math.max(50, Math.max(...series.map((s) => seriesMax(s.data)), 0) * 1.2)
       // round to nearest 25
       return Math.ceil(m / 25) * 25
     })()
@@ -84,31 +83,23 @@ function PingChart_({
       if (!hasData || stepX === 0) return null
       const localX = svgX - pad.left
       const idx = Math.max(0, Math.min(len - 1, Math.round(localX / stepX)))
-      const cx = pad.left + idx * stepX
       // Choose the series whose sample at idx is closest to cursor Y.
-      let bestSi = 0
-      let bestDy = Infinity
-      let bestY = pad.top + innerH
-      let bestV = 0
+      let best: { si: number; at: number; y: number; v: number } | null = null
       for (let si = 0; si < series.length; si++) {
-        const v = series[si].data[idx] ?? 0
-        const y =
-          pad.top + innerH - (Math.min(computedYMax, v) / computedYMax) * innerH
-        const dy = Math.abs(svgY - y)
-        if (dy < bestDy) {
-          bestDy = dy
-          bestSi = si
-          bestY = y
-          bestV = v
-        }
+        const at = nearestReading(series[si].data, idx)
+        if (at < 0) continue
+        const v = series[si].data[at]
+        const y = pad.top + innerH - (Math.min(computedYMax, v) / computedYMax) * innerH
+        if (!best || Math.abs(svgY - y) < Math.abs(svgY - best.y)) best = { si, at, y, v }
       }
-      const label = series[bestSi].label
-      const t = times?.[idx]
+      if (!best) return null
+      const label = series[best.si].label
+      const t = times?.[best.at]
       return {
-        cx,
-        cy: bestY,
-        color: COLORS[bestSi % COLORS.length],
-        valueText: `${bestV.toFixed(1)} ms${label ? ` · ${label}` : ''}`,
+        cx: pad.left + best.at * stepX,
+        cy: best.y,
+        color: COLORS[best.si % COLORS.length],
+        valueText: `${best.v.toFixed(1)} ms${label ? ` · ${label}` : ''}`,
         subText: t ? formatTipTime(t) : undefined,
       }
     },
@@ -176,11 +167,11 @@ function PingChart_({
           )
         })}
         {/* vertical grid */}
-        {Array.from({ length: 7 }, (_, i) => (
+        {xLabels.map((_, i) => (
           <line
             key={`v${i}`}
-            x1={pad.left + (i / 6) * innerW}
-            x2={pad.left + (i / 6) * innerW}
+            x1={pad.left + (i / Math.max(1, xLabels.length - 1)) * innerW}
+            x2={pad.left + (i / Math.max(1, xLabels.length - 1)) * innerW}
             y1={pad.top}
             y2={pad.top + innerH}
             stroke="var(--grid-line)"
@@ -190,28 +181,33 @@ function PingChart_({
         {/* series */}
         {series.map((s, si) => {
           const c = COLORS[si % COLORS.length]
-          const pts = s.data.map(
-            (d, i) =>
-              [
+          const lines = seriesRuns(s.data).map((run) =>
+            run.map(
+              (i): Point => [
                 pad.left + i * stepX,
-                pad.top + innerH - (Math.min(computedYMax, d) / computedYMax) * innerH,
-              ] as [number, number],
+                pad.top + innerH - (Math.min(computedYMax, s.data[i]) / computedYMax) * innerH,
+              ],
+            ),
           )
-          const path = pts
-            .map((p, i) => (i === 0 ? `M${p[0]},${p[1]}` : `L${p[0]},${p[1]}`))
-            .join(' ')
-          const last = pts[pts.length - 1]
+          const last = lines[lines.length - 1]?.at(-1)
           return (
             <g key={`s${si}`}>
-              <path
-                d={path}
-                stroke={c}
-                strokeWidth={1.3}
-                fill="none"
-                strokeLinejoin="round"
-                opacity={0.85}
-              />
-              <circle cx={last[0]} cy={last[1]} r={2} fill={c} />
+              {lines.map((pts, li) =>
+                pts.length > 1 ? (
+                  <path
+                    key={li}
+                    d={linePath(pts)}
+                    stroke={c}
+                    strokeWidth={1.3}
+                    fill="none"
+                    strokeLinejoin="round"
+                    opacity={0.85}
+                  />
+                ) : (
+                  <circle key={li} cx={pts[0][0]} cy={pts[0][1]} r={1.4} fill={c} />
+                ),
+              )}
+              {last && <circle cx={last[0]} cy={last[1]} r={2} fill={c} />}
             </g>
           )
         })}
@@ -224,7 +220,7 @@ function PingChart_({
             fontSize="9"
             fill="var(--fg-3)"
             fontFamily="var(--font-mono)"
-            textAnchor="middle"
+            textAnchor={i === 0 ? 'start' : i === xLabels.length - 1 ? 'end' : 'middle'}
             letterSpacing="0.08em"
           >
             {l}

@@ -4,17 +4,22 @@ import { Topbar } from '@/components/panels/Topbar'
 import { CardFrame } from '@/components/panels/CardFrame'
 import { HeroStats } from '@/components/panels/HeroStats'
 import { Footer } from '@/components/panels/Footer'
+import { EmptyNote, RailReading } from '@/components/panels/PanelRows'
+import { SystemStatusFooter } from '@/components/v2/SystemStatusFooter'
 import { Etch } from '@/components/atoms/Etch'
-import { Numeric } from '@/components/atoms/Numeric'
 import { SerialPlate } from '@/components/atoms/SerialPlate'
 import { Segmented } from '@/components/atoms/Segmented'
 import { StatusDot } from '@/components/atoms/StatusDot'
-import { AreaChart } from '@/components/charts/AreaChart'
-import { BarChart } from '@/components/charts/BarChart'
+import { BlockMeter } from '@/components/atoms/BlockMeter'
+import { ColumnChart } from '@/components/charts/ColumnChart'
+import { DualSeriesChart } from '@/components/charts/DualSeriesChart'
 import type { KomariNode, KomariPublicConfig, KomariRecord } from '@/types/komari'
 import type { GlobalHistoryState } from '@/hooks/useGlobalHistory'
 import { useGlobalHistory } from '@/hooks/useGlobalHistory'
+import { nodeStatus } from '@/hooks/v2'
 import { formatBps, formatBytes } from '@/utils/format'
+import { regionToISO } from '@/utils/region'
+import { timeAxisLabels } from '@/utils/timeAxis'
 import { filterWindowsByRetention, getRecordRetentionHours } from '@/utils/retention'
 import { contentFs } from '@/utils/fontScale'
 import { hashFor } from '@/router/route'
@@ -30,8 +35,6 @@ interface TimeWindow {
   label: string
   hours: number
   titleSuffix: string
-  /** Inline label spec for the bucket-axis below the area chart. */
-  axisLabels: string[]
 }
 
 const TIME_WINDOWS: TimeWindow[] = [
@@ -40,41 +43,26 @@ const TIME_WINDOWS: TimeWindow[] = [
     label: '1H',
     hours: 1,
     titleSuffix: '1H',
-    axisLabels: ['-60m', '-50m', '-40m', '-30m', '-20m', '-10m', 'now'],
   },
   {
     key: '6h',
     label: '6H',
     hours: 6,
     titleSuffix: '6H',
-    axisLabels: ['-6h', '-5h', '-4h', '-3h', '-2h', '-1h', 'now'],
   },
   {
     key: '24h',
     label: '24H',
     hours: 24,
     titleSuffix: '24H',
-    axisLabels: ['-24h', '-20h', '-16h', '-12h', '-8h', '-4h', 'now'],
   },
   {
     key: '7d',
     label: '7D',
     hours: 168,
     titleSuffix: '7D',
-    axisLabels: ['-7d', '-6d', '-5d', '-4d', '-3d', '-2d', '-1d'],
   },
 ]
-
-function bytesShort(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0'
-  const units = ['B', 'K', 'M', 'G', 'T']
-  const idx = Math.min(
-    Math.floor(Math.log(Math.abs(bytes)) / Math.log(1024)),
-    units.length - 1,
-  )
-  const v = bytes / Math.pow(1024, idx)
-  return `${v.toFixed(idx === 0 ? 0 : 1)}${units[idx]}`
-}
 
 interface Props {
   nodes: KomariNode[]
@@ -98,9 +86,14 @@ interface NodeTraffic {
   rx: number
   total: number
   /** Live throughput bytes/s */
+  liveTx: number
+  liveRx: number
   liveBps: number
   online: boolean
 }
+
+const TALKER_COLUMNS =
+  '24px minmax(0, 1.1fr) 56px 84px 84px 92px minmax(0, 1.6fr)'
 
 export function TrafficPage({
   nodes,
@@ -141,6 +134,7 @@ export function TrafficPage({
     true,
     true, // liveOnly
     true, // skipPing — traffic charts never plot ping
+    true, // skipDiskLoad — nor disk or load
   )
   const effectiveHistory: GlobalHistoryState | undefined =
     activeKey === '1h' ? history : ownHistory
@@ -157,38 +151,47 @@ export function TrafficPage({
         tx,
         rx,
         total: tx + rx,
+        liveTx: r?.network_tx ?? 0,
+        liveRx: r?.network_rx ?? 0,
         liveBps: (r?.network_tx ?? 0) + (r?.network_rx ?? 0),
         online: r?.online === true,
       }
     })
   }, [nodes, records])
 
-  // Top talkers — sorted, top 10
-  const topTalkers = useMemo(() => {
-    const sortFn: Record<SortBy, (a: NodeTraffic, b: NodeTraffic) => number> = {
-      total: (a, b) => b.total - a.total,
-      tx: (a, b) => b.tx - a.tx,
-      rx: (a, b) => b.rx - a.rx,
-      live: (a, b) => b.liveBps - a.liveBps,
+  // Top talkers by the chosen reading. The bar, the scale and the share all
+  // follow that reading, so the list always descends.
+  const { topTalkers, topMax, topSum } = useMemo(() => {
+    const ranked = nodeTraffic
+      .map((t) => {
+        const up = sortBy === 'rx' ? 0 : sortBy === 'live' ? t.liveTx : t.tx
+        const down = sortBy === 'tx' ? 0 : sortBy === 'live' ? t.liveRx : t.rx
+        return { ...t, up, down, metric: up + down }
+      })
+      .sort((a, b) => b.metric - a.metric)
+    return {
+      topTalkers: ranked.slice(0, 10),
+      topMax: ranked[0]?.metric || 1,
+      topSum: ranked.reduce((sum, t) => sum + t.metric, 0) || 1,
     }
-    return [...nodeTraffic].sort(sortFn[sortBy]).slice(0, 10)
   }, [nodeTraffic, sortBy])
 
   // Aggregate stats
   const stats = useMemo(() => {
     let totalTx = 0
     let totalRx = 0
-    let liveBps = 0
+    let liveTx = 0
+    let liveRx = 0
     let online = 0
     for (const t of nodeTraffic) {
       totalTx += t.tx
       totalRx += t.rx
-      liveBps += t.liveBps
+      liveTx += t.liveTx
+      liveRx += t.liveRx
       if (t.online) online++
     }
     const total = totalTx + totalRx
-    const avgBps = online > 0 ? liveBps / online : 0
-    return { total, totalTx, totalRx, liveBps, avgBps, online }
+    return { total, totalTx, totalRx, liveTx, liveRx, liveBps: liveTx + liveRx, online }
   }, [nodeTraffic])
 
   // Hero stats — sparklines are derived from the global 1H history aggregate.
@@ -230,19 +233,15 @@ export function TrafficPage({
         label: 'LIVE THROUGHPUT',
         code: 'T04',
         value: liveStr[0] || '0',
-        unit: liveStr[1] ? liveStr[1].replace('/s', '') : 'B',
+        unit: liveStr[1] || 'B/s',
         spark: totalSpark,
         sparkColor: 'var(--signal-info)',
       },
     ]
   }, [stats, effectiveHistory])
 
-  // Trend chart data — summed bytes/s across all nodes for the selected window.
-  const trendData = useMemo(() => {
-    const agg = effectiveHistory?.aggregate
-    if (!agg) return new Array(60).fill(0)
-    return agg.netIn.map((v, i) => v + (agg.netOut[i] ?? 0))
-  }, [effectiveHistory])
+  const trend = effectiveHistory?.aggregate
+  const trendMax = trend ? Math.max(1024, ...trend.netOut, ...trend.netIn) * 1.2 : 1024
 
   // Per-bucket midpoint timestamps for the selected window (60 buckets).
   const bucketTimes = useMemo(() => {
@@ -260,9 +259,6 @@ export function TrafficPage({
   // Topbar online count
   const globalOnline = stats.online
 
-  // Max for top-talker bar scale
-  const topMax = topTalkers.length > 0 ? topTalkers[0].total || 1 : 1
-
   return (
     <div
       style={{
@@ -272,7 +268,13 @@ export function TrafficPage({
         fontFamily: 'var(--font-sans)',
       }}
     >
-      <Sidebar active="traffic" mobileOpen={drawer.open} onMobileClose={drawer.onClose} hubTargetUuid={hubTargetUuid} />
+      <Sidebar
+        active="traffic"
+        mobileOpen={drawer.open}
+        onMobileClose={drawer.onClose}
+        hubTargetUuid={hubTargetUuid}
+        status={<SystemStatusFooter conn={conn} lastUpdate={lastUpdate} />}
+      />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <Topbar
@@ -299,7 +301,7 @@ export function TrafficPage({
               flexWrap: 'wrap',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '4px 10px' }}>
               <h2
                 style={{
                   margin: 0,
@@ -316,15 +318,16 @@ export function TrafficPage({
             </div>
           </div>
 
-          <HeroStats stats={heroStats} />
+          <HeroStats stats={heroStats} wideSpark />
 
           {/* Trend — windowed aggregate from per-node history */}
           <CardFrame
             title={`全网流量趋势 · ${win.titleSuffix}`}
             code="T · 06"
             action={
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Etch>WINDOW</Etch>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 10px' }}>
+                <RailReading>↑ {formatBps(stats.liveTx)}</RailReading>
+                <RailReading color="var(--signal-good)">↓ {formatBps(stats.liveRx)}</RailReading>
                 <Segmented
                   size="sm"
                   value={activeKey}
@@ -334,17 +337,20 @@ export function TrafficPage({
               </div>
             }
           >
-            <AreaChart
-              data={trendData}
-              width={1000}
-              height={180}
-              color="var(--accent)"
-              yMin={0}
-              yMax={Math.max(...trendData, 1) * 1.2 || 1}
-              gradientId="traffic-trend"
-              times={bucketTimes}
-              formatValue={(v) => `${formatBps(v)}`}
-            />
+            {trend ? (
+              <DualSeriesChart
+                height={210}
+                series={[
+                  { data: trend.netOut, label: '↑ TX', color: 'var(--accent-bright)', formatGradId: 'traffic-tx' },
+                  { data: trend.netIn, label: '↓ RX', color: 'var(--signal-good)', formatGradId: 'traffic-rx' },
+                ]}
+                times={bucketTimes}
+                xLabels={timeAxisLabels(win.hours)}
+                yMax={trendMax}
+              />
+            ) : (
+              <EmptyNote height={210}>LOADING</EmptyNote>
+            )}
           </CardFrame>
 
           {/* Top Talkers */}
@@ -369,137 +375,98 @@ export function TrafficPage({
             inset
           >
             {topTalkers.length === 0 ? (
-              <div
-                style={{
-                  padding: '40px 16px',
-                  textAlign: 'center',
-                  color: 'var(--fg-3)',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: contentFs(11),
-                  letterSpacing: '0.14em',
-                  textTransform: 'uppercase',
-                }}
-              >
-                NO PROBES
-              </div>
+              <EmptyNote>NO PROBES</EmptyNote>
             ) : (
               <div>
-                {/* Header */}
                 <div
                   className="traffic-talkers-header"
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '32px 1fr 90px 100px 100px 1fr',
-                    gap: 10,
-                    padding: '8px 14px',
+                    gridTemplateColumns: TALKER_COLUMNS,
+                    gap: 14,
+                    padding: '7px 14px',
                     borderBottom: '1px solid var(--edge-engrave)',
                     background: 'var(--bg-1)',
-                    fontSize: contentFs(9),
-                    fontFamily: 'var(--font-mono)',
-                    color: 'var(--fg-3)',
-                    letterSpacing: '0.14em',
-                    textTransform: 'uppercase',
                   }}
                 >
-                  <span className="traffic-col-rank">#</span>
-                  <span>NODE</span>
-                  <span className="traffic-col-region">REGION</span>
-                  <span style={{ textAlign: 'right' }}>↑ TX</span>
-                  <span style={{ textAlign: 'right' }}>↓ RX</span>
-                  <span className="traffic-col-share">SHARE</span>
+                  <Etch>#</Etch>
+                  <Etch>NODE</Etch>
+                  <Etch>REGION</Etch>
+                  <Etch style={{ textAlign: 'right' }}>↑ TX</Etch>
+                  <Etch style={{ textAlign: 'right' }}>↓ RX</Etch>
+                  <Etch style={{ textAlign: 'right' }}>LIVE</Etch>
+                  <Etch>
+                    SHARE · {{ total: 'TOTAL', tx: '↑ TX', rx: '↓ RX', live: 'LIVE' }[sortBy]}
+                  </Etch>
                 </div>
                 {topTalkers.map((t, i) => (
                   <a
                     key={t.node.uuid}
                     href={hashFor({ name: 'nodes', uuid: t.node.uuid })}
-                    className="traffic-talkers-row"
+                    className="traffic-talkers-row panel-row clickable mono tnum"
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: '32px 1fr 90px 100px 100px 1fr',
-                      gap: 10,
-                      padding: '10px 14px',
-                      borderBottom:
-                        i < topTalkers.length - 1
-                          ? '1px solid var(--edge-engrave)'
-                          : 'none',
+                      gridTemplateColumns: TALKER_COLUMNS,
+                      gap: 14,
+                      minHeight: 36,
+                      padding: '0 14px',
                       alignItems: 'center',
                       textDecoration: 'none',
-                      color: 'inherit',
+                      color: 'var(--fg-1)',
                       fontSize: contentFs(12),
                     }}
                   >
-                    <span
-                      className="traffic-col-rank"
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: contentFs(11),
-                        color: 'var(--fg-3)',
-                        letterSpacing: '0.1em',
-                      }}
-                    >
+                    <span className="traffic-col-rank" style={{ fontSize: contentFs(10.5), color: 'var(--fg-3)' }}>
                       {String(i + 1).padStart(2, '0')}
                     </span>
-                    <div
+                    <span
                       className="traffic-col-node"
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        minWidth: 0,
-                      }}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}
                     >
-                      <StatusDot status={t.online ? 'good' : 'bad'} size={6} />
+                      <StatusDot status={nodeStatus(t.record)} size={6} />
                       <span
+                        title={t.node.name}
                         style={{
+                          fontFamily: 'var(--font-sans)',
                           fontWeight: 500,
                           color: 'var(--fg-0)',
                           whiteSpace: 'nowrap',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                         }}
-                        title={t.node.name}
                       >
-                        {t.node.flag && (
-                          <span
-                            style={{
-                              fontSize: contentFs(9),
-                              fontFamily: 'var(--font-mono)',
-                              color: 'var(--accent-bright)',
-                              letterSpacing: '0.12em',
-                              marginRight: 6,
-                            }}
-                          >
-                            {t.node.flag}
-                          </span>
-                        )}
                         {t.node.name}
                       </span>
-                    </div>
+                    </span>
                     <span className="traffic-col-region">
-                      <SerialPlate>{t.node.region ?? '—'}</SerialPlate>
+                      <SerialPlate>{t.node.region || '—'}</SerialPlate>
                     </span>
                     <span
-                      className="mono tnum traffic-col-tx"
-                      style={{
-                        textAlign: 'right',
-                        color: 'var(--accent-bright)',
-                        fontSize: contentFs(12),
-                      }}
+                      className="traffic-col-tx"
+                      style={{ textAlign: 'right', color: 'var(--accent-bright)' }}
                     >
                       {formatBytes(t.tx)}
                     </span>
                     <span
-                      className="mono tnum traffic-col-rx"
-                      style={{
-                        textAlign: 'right',
-                        color: 'var(--signal-good)',
-                        fontSize: contentFs(12),
-                      }}
+                      className="traffic-col-rx"
+                      style={{ textAlign: 'right', color: 'var(--signal-good)' }}
                     >
                       {formatBytes(t.rx)}
                     </span>
-                    <span className="traffic-col-share">
-                      <ShareBar tx={t.tx} rx={t.rx} max={topMax} />
+                    <span
+                      className="traffic-col-live"
+                      style={{ textAlign: 'right', color: t.online ? 'var(--fg-1)' : 'var(--fg-3)' }}
+                    >
+                      {t.online ? formatBps(t.liveBps) : '—'}
+                    </span>
+                    <span
+                      className="traffic-col-share"
+                      style={{ display: 'grid', gridTemplateColumns: '1fr 44px', alignItems: 'center', gap: 10 }}
+                    >
+                      <BlockMeter cells={shareCells(t.up, t.down, topMax)} />
+                      <span style={{ textAlign: 'right', fontSize: contentFs(10.5), color: 'var(--fg-2)' }}>
+                        {((t.metric / topSum) * 100).toFixed(1)}%
+                      </span>
                     </span>
                   </a>
                 ))}
@@ -517,106 +484,92 @@ export function TrafficPage({
   )
 }
 
-/** Single bar showing TX (accent) + RX (good) stacked, normalized to max. */
-function ShareBar({ tx, rx, max }: { tx: number; rx: number; max: number }) {
-  const total = tx + rx
-  const totalPct = max > 0 ? (total / max) * 100 : 0
-  const txRatio = total > 0 ? tx / total : 0
-  return (
-    <div
-      style={{
-        height: 8,
-        background: 'var(--bg-inset)',
-        border: '1px solid var(--edge-engrave)',
-        borderRadius: 1,
-        position: 'relative',
-        overflow: 'hidden',
-      }}
-    >
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          top: 0,
-          bottom: 0,
-          width: `${totalPct * txRatio}%`,
-          background: 'var(--accent-bright)',
-          opacity: 0.9,
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          left: `${totalPct * txRatio}%`,
-          top: 0,
-          bottom: 0,
-          width: `${totalPct * (1 - txRatio)}%`,
-          background: 'var(--signal-good)',
-          opacity: 0.9,
-        }}
-      />
-    </div>
+const SHARE_BLOCKS = 36
+
+/** TX blocks followed by RX blocks, together scaled to the top entry. */
+function shareCells(up: number, down: number, max: number): (string | null)[] {
+  const total = up + down
+  const lit = total > 0 ? Math.max(1, Math.round((total / max) * SHARE_BLOCKS)) : 0
+  const upLit = total > 0 ? Math.round((up / total) * lit) : 0
+  return Array.from({ length: SHARE_BLOCKS }, (_, i) =>
+    i < upLit ? 'var(--accent-bright)' : i < lit ? 'var(--signal-good)' : null,
   )
 }
 
-/** Per-region traffic distribution as a horizontal bar chart. */
+const REGION_ROWS = 9
+
+/** Traffic by country: level meters on the left, the figures on the right. */
 function RegionDistribution({ traffic }: { traffic: NodeTraffic[] }) {
-  const byRegion = useMemo(() => {
-    const map = new Map<string, { total: number; nodes: number }>()
+  const regions = useMemo(() => {
+    const map = new Map<string, { flag?: string; total: number; nodes: number }>()
     for (const t of traffic) {
-      const key = t.node.region?.split('-')[0]?.toUpperCase() ?? '—'
-      const ex = map.get(key) ?? { total: 0, nodes: 0 }
-      ex.total += t.total
-      ex.nodes += 1
-      map.set(key, ex)
+      const key = regionToISO(t.node.region) ?? t.node.region ?? '—'
+      const entry = map.get(key) ?? { flag: t.node.region, total: 0, nodes: 0 }
+      entry.total += t.total
+      entry.nodes += 1
+      map.set(key, entry)
     }
-    return Array.from(map.entries())
-      .map(([region, data]) => ({ region, ...data }))
-      .sort((a, b) => b.total - a.total)
+    return Array.from(map, ([code, data]) => ({ code, ...data })).sort((a, b) => b.total - a.total)
   }, [traffic])
 
-  if (byRegion.length === 0) return null
+  if (regions.length === 0) return null
+
+  const sum = regions.reduce((n, r) => n + r.total, 0) || 1
+  const rest = regions.slice(REGION_ROWS)
+  const rows = [
+    ...regions.slice(0, REGION_ROWS),
+    ...(rest.length
+      ? [
+          {
+            code: `其他 ${rest.length} 个地区`,
+            flag: undefined,
+            total: rest.reduce((n, r) => n + r.total, 0),
+            nodes: rest.reduce((n, r) => n + r.nodes, 0),
+          },
+        ]
+      : []),
+  ]
 
   return (
-    <CardFrame title="按区域分布" code="R · 06" action={<Etch>{byRegion.length} REGIONS</Etch>}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <BarChart
-          data={byRegion.map((r) => r.total)}
-          width={1000}
-          height={120}
-          color="var(--accent)"
-          labels={byRegion.map((r) => r.region)}
-        />
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
-            gap: 8,
-            paddingTop: 10,
-            borderTop: '1px solid var(--edge-engrave)',
-          }}
-        >
-          {byRegion.map((r) => (
+    <CardFrame title="按区域分布" code="R · 06" inset action={<Etch>{regions.length} REGIONS</Etch>}>
+      <div className="traffic-regions">
+        <div style={{ padding: 14, minWidth: 0 }}>
+          <ColumnChart
+            data={regions.map((r) => r.total)}
+            labels={regions.map((r) => r.code)}
+            height={Math.max(200, rows.length * 29 - 28)}
+            formatY={(v) => formatBytes(v, v >= 1024 ** 4 ? 1 : 0)}
+            formatValue={(v) => formatBytes(v)}
+          />
+        </div>
+        <div className="traffic-region-list">
+          {rows.map((r) => (
             <div
-              key={r.region}
+              key={r.code}
+              className="panel-row mono tnum"
               style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 2,
-                padding: '4px 0',
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr) 52px minmax(0, 1fr) 72px 44px',
+                alignItems: 'center',
+                gap: 10,
+                minHeight: 29,
+                padding: '0 14px',
+                fontSize: contentFs(11),
+                color: 'var(--fg-1)',
               }}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'baseline',
-                }}
-              >
-                <SerialPlate>{r.region}</SerialPlate>
-                <Etch>{r.nodes} NODE{r.nodes === 1 ? '' : 'S'}</Etch>
-              </div>
-              <Numeric value={formatBytes(r.total)} size={14} weight={500} />
+              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {r.flag && r.flag !== r.code ? `${r.flag} ` : ''}
+                {r.code}
+              </span>
+              <span style={{ fontSize: contentFs(9.5), color: 'var(--fg-3)' }}>
+                {r.nodes} 节点
+              </span>
+              <BlockMeter value={(r.total / (rows[0].total || 1)) * 100} blocks={16} />
+              <span style={{ textAlign: 'right', color: 'var(--fg-0)' }}>{formatBytes(r.total)}</span>
+              <span style={{ textAlign: 'right', fontSize: contentFs(10), color: 'var(--fg-2)' }}>
+                {((r.total / sum) * 100).toFixed(1)}%
+              </span>
             </div>
           ))}
         </div>

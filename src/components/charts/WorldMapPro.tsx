@@ -37,6 +37,8 @@ interface Props {
   records: Record<string, KomariRecord>
   /** Optional: highlight one node as ACTIVE PROBE (cyan + sustained pulse). */
   activeUuid?: string
+  /** Embedded preview: no frame of its own and no controls. */
+  preview?: boolean
   /** SVG drawing surface size — typical: 1000x500 for natural-earth aspect. */
   width?: number
   height?: number
@@ -68,6 +70,7 @@ function WorldMapPro_({
   nodes,
   records,
   activeUuid,
+  preview = false,
   width = 1000,
   height = 500,
 }: Props) {
@@ -225,9 +228,12 @@ function WorldMapPro_({
       style={{
         position: 'relative',
         width: '100%',
+        height: preview ? '100vh' : undefined,
         background: 'var(--bg-1)',
-        border: '1px solid var(--edge-mid)',
-        boxShadow: 'inset 0 1px 0 var(--edge-bright), inset 0 -1px 0 var(--edge-deep)',
+        border: preview ? 'none' : '1px solid var(--edge-mid)',
+        boxShadow: preview
+          ? 'none'
+          : 'inset 0 1px 0 var(--edge-bright), inset 0 -1px 0 var(--edge-deep)',
         overflow: 'hidden',
       }}
     >
@@ -259,8 +265,12 @@ function WorldMapPro_({
           GEO TRACKING · GLOBAL FLEET
         </span>
         <span style={{ display: 'flex', gap: 16 }}>
-          <span>ZOOM · {zoom.toFixed(2)}×</span>
-          <span>PROJECTION · NATURAL EARTH</span>
+          {!preview && (
+            <>
+              <span>ZOOM · {zoom.toFixed(2)}×</span>
+              <span>PROJECTION · NATURAL EARTH</span>
+            </>
+          )}
           <span style={{ color: 'var(--accent-bright)' }}>
             NODES · {plotted.length}/{nodes.length}
           </span>
@@ -275,8 +285,9 @@ function WorldMapPro_({
 
       <svg
         ref={svgRef}
-        viewBox={`0 0 ${width} ${height}`}
-        preserveAspectRatio="xMidYMid meet"
+        // The preview fills its card and leaves Antarctica out.
+        viewBox={`0 0 ${width} ${preview ? height * 0.86 : height}`}
+        preserveAspectRatio={preview ? 'xMidYMid slice' : 'xMidYMid meet'}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -290,7 +301,7 @@ function WorldMapPro_({
         style={{
           display: 'block',
           width: '100%',
-          height: 'auto',
+          height: preview ? '100%' : 'auto',
           cursor: dragRef.current ? 'grabbing' : 'grab',
           touchAction: 'none',
         }}
@@ -569,21 +580,23 @@ function WorldMapPro_({
       )}
 
       {/* 右下角:缩放控件 */}
-      <div
-        style={{
-          position: 'absolute',
-          right: 12,
-          bottom: 12,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 4,
-          zIndex: 2,
-        }}
-      >
-        <ZoomBtn label="+" onClick={() => setZoomClamped(zoom * 1.4)} />
-        <ZoomBtn label="−" onClick={() => setZoomClamped(zoom / 1.4)} />
-        <ZoomBtn label="↺" onClick={reset} title="reset (or double-click map)" />
-      </div>
+      {!preview && (
+        <div
+          style={{
+            position: 'absolute',
+            right: 12,
+            bottom: 12,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            zIndex: 2,
+          }}
+        >
+          <ZoomBtn label="+" onClick={() => setZoomClamped(zoom * 1.4)} />
+          <ZoomBtn label="−" onClick={() => setZoomClamped(zoom / 1.4)} />
+          <ZoomBtn label="↺" onClick={reset} title="reset (or double-click map)" />
+        </div>
+      )}
     </div>
   )
 }

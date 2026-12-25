@@ -11,6 +11,8 @@ interface Props {
   blocks?: number
   color?: string
   cells?: (string | null)[]
+  /** Hover text per block */
+  titles?: string[]
   height?: number
   /** Gap between blocks in px */
   gap?: number
@@ -21,6 +23,7 @@ export function BlockMeter({
   blocks = 20,
   color = 'var(--accent)',
   cells,
+  titles,
   height = 6,
   gap = 1.5,
 }: Props) {
@@ -31,6 +34,7 @@ export function BlockMeter({
       {lit.map((c, i) => (
         <div
           key={i}
+          title={titles?.[i]}
           style={{
             flex: 1,
             height,

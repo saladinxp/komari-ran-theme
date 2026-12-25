@@ -166,3 +166,11 @@ export function deriveStatus(rec?: { online?: boolean; cpu?: number; loss?: numb
   if ((rec.cpu ?? 0) > 80 || (rec.loss ?? 0) > 5) return 'warn'
   return 'good'
 }
+
+/** YYYY-MM-DD in local time. */
+export function formatDate(iso?: string): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}

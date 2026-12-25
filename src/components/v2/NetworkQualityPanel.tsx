@@ -1,4 +1,7 @@
 import { memo } from 'react'
+import { BlockMeter } from '@/components/atoms/BlockMeter'
+import { Etch } from '@/components/atoms/Etch'
+import { ReadoutGrid } from '@/components/atoms/ReadoutGrid'
 import { CardFrame } from '@/components/panels/CardFrame'
 import type { PingQualityStat } from '@/api/rpc2'
 import { contentFs } from '@/utils/fontScale'
@@ -28,10 +31,20 @@ function fmtMs(v?: number): string {
   return v < 10 ? v.toFixed(1) : v.toFixed(0)
 }
 
-/** Bar width: full scale at 1.0 (p99 double p50) — beyond that it pins. */
-function jitterWidth(ratio: number): number {
-  return Math.min(100, Math.max(2, ratio * 100))
+const BLOCKS = 20
+
+const clip = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } as const
+
+/** Lit blocks: full scale at 1.0 (p99 double p50), and never fewer than one. */
+function jitterCells(ratio: number): (string | null)[] {
+  const lit = Math.max(1, Math.round(Math.min(1, ratio) * BLOCKS))
+  return Array.from({ length: BLOCKS }, (_, i) => (i < lit ? jitterColor(ratio) : null))
 }
+
+/** A dead link: every other block in red, so it can't pass for a steady one. */
+const DEAD_CELLS = Array.from({ length: BLOCKS }, (_, i) =>
+  i % 2 === 0 ? 'color-mix(in oklab, var(--signal-bad) 45%, transparent)' : null,
+)
 
 function NetworkQualityPanel_({
   stats,
@@ -52,132 +65,78 @@ function NetworkQualityPanel_({
   const p99 = valid.length > 0 ? Math.max(...valid.map((s) => s.p99 as number)) : undefined
   const worstRatio = worst?.p99_p50_ratio ?? 0
 
-  const readout = (label: string, value: string, unit?: string, color?: string) => (
-    <div
-      className="precision-inset"
-      style={{ flex: 1, padding: '7px 9px', minWidth: 0 }}
-    >
-      <div
-        style={{
-          fontSize: contentFs(8),
-          color: 'var(--fg-3)',
-          letterSpacing: '0.1em',
-          fontFamily: 'var(--font-mono)',
-        }}
-      >
-        {label}
-      </div>
-      <div
-        className="mono tnum"
-        style={{
-          fontSize: contentFs(15),
-          fontWeight: 600,
-          marginTop: 1,
-          color: color ?? 'var(--fg-0)',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {value}
-        {unit && (
-          <span style={{ fontSize: contentFs(9), color: 'var(--fg-3)', marginLeft: 1 }}>{unit}</span>
-        )}
-      </div>
-    </div>
-  )
-
   return (
-    <CardFrame title="Network Quality" code={code}>
-      <div style={{ padding: '11px 12px 12px' }}>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 11 }}>
-          {readout('P50', fmtMs(p50), 'ms')}
-          {readout('P99', fmtMs(p99), 'ms', p99 != null && p50 != null && p99 > p50 * 2 ? 'var(--signal-warn)' : undefined)}
-          {readout('抖动', `${(worstRatio * 100).toFixed(0)}%`, undefined, jitterColor(worstRatio))}
-        </div>
-
-        <div
-          style={{
-            fontSize: contentFs(9),
-            color: 'var(--fg-3)',
-            letterSpacing: '0.08em',
-            marginBottom: 6,
-            fontFamily: 'var(--font-mono)',
-          }}
-        >
-          按线路 · P99 超出 P50{windowLabel ? ` · ${windowLabel}` : ''}
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          {stats.map((s) => {
-            const id = String(s.task_id ?? s.tags?.task_id ?? '')
-            const dead = s.p50 == null || (s.loss ?? 0) >= 100
-            const ratio = s.p99_p50_ratio ?? 0
-            const color = jitterColor(ratio)
-            return (
-              <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                <span
-                  style={{
-                    fontSize: contentFs(10),
-                    color: 'var(--fg-2)',
-                    width: 92,
-                    flexShrink: 0,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                  title={s.name}
-                >
-                  {s.name ?? `Task ${id}`}
-                </span>
-                <div
-                  className="precision-inset"
-                  style={{ flex: 1, height: 9, position: 'relative', overflow: 'hidden' }}
-                >
-                  {dead ? (
-                    // No valid samples — hatched, not a zero-width bar, so a
-                    // dead link never reads as a perfectly stable one.
-                    <div
-                      style={{
-                        position: 'absolute',
-                        inset: 0,
-                        background:
-                          'repeating-linear-gradient(45deg, color-mix(in srgb, var(--signal-bad) 30%, transparent) 0 4px, transparent 4px 8px)',
-                      }}
-                    />
-                  ) : (
-                    <div
-                      style={{
-                        width: `${jitterWidth(ratio)}%`,
-                        height: '100%',
-                        background: color,
-                        boxShadow: 'inset 0 1px 0 var(--edge-bright)',
-                      }}
-                    />
-                  )}
-                </div>
-                <span
-                  className="mono tnum"
-                  style={{
-                    fontSize: contentFs(10),
-                    color: dead ? 'var(--signal-bad)' : color,
-                    width: 40,
-                    textAlign: 'right',
-                    fontWeight: 600,
-                    flexShrink: 0,
-                  }}
-                >
-                  {dead ? '100%' : `${(ratio * 100).toFixed(0)}%`}
-                </span>
-              </div>
-            )
-          })}
-        </div>
-
-        {stats.some((s) => (s.loss ?? 0) >= 100) && (
-          <div style={{ marginTop: 9, fontSize: contentFs(8), color: 'var(--fg-3)' }}>
-            斜纹 = 全丢包,无有效样本
-          </div>
-        )}
+    <CardFrame
+      title="Network Quality"
+      code={code}
+      inset
+      action={windowLabel ? <Etch>{windowLabel}</Etch> : undefined}
+    >
+      <div style={{ padding: 14 }}>
+        <ReadoutGrid
+          columns={3}
+          items={[
+            { label: 'P50', value: `${fmtMs(p50)} ms` },
+            {
+              label: 'P99',
+              value: `${fmtMs(p99)} ms`,
+              color: p99 != null && p50 != null && p99 > p50 * 2 ? 'var(--signal-warn)' : undefined,
+            },
+            {
+              label: 'JITTER · 抖动',
+              value: worst ? `${(worstRatio * 100).toFixed(0)}%` : '—',
+              color: worst ? jitterColor(worstRatio) : undefined,
+            },
+          ]}
+        />
       </div>
+      <div
+        style={{
+          padding: '0 14px 6px',
+          borderBottom: '1px solid var(--edge-engrave)',
+        }}
+      >
+        <Etch size={8.5}>按线路 · P99 超出 P50</Etch>
+      </div>
+      {stats.map((s) => {
+        const id = String(s.task_id ?? s.tags?.task_id ?? '')
+        const dead = s.p50 == null || (s.loss ?? 0) >= 100
+        const ratio = s.p99_p50_ratio ?? 0
+        return (
+          <div
+            key={id}
+            className="panel-row"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.3fr) 40px',
+              alignItems: 'center',
+              gap: 12,
+              padding: '7px 14px',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+              <span title={s.name} style={{ fontSize: contentFs(11.5), color: 'var(--fg-1)', ...clip }}>
+                {s.name ?? `Task ${id}`}
+              </span>
+              <span className="mono tnum" style={{ fontSize: contentFs(9.5), color: 'var(--fg-3)', ...clip }}>
+                {dead ? '无有效样本' : `${fmtMs(s.p50)}→${fmtMs(s.p99)}ms${s.loss ? ` · 丢${s.loss.toFixed(0)}%` : ''}`}
+              </span>
+            </div>
+            <BlockMeter cells={dead ? DEAD_CELLS : jitterCells(ratio)} />
+            <span
+              className="mono tnum"
+              style={{
+                fontSize: contentFs(11),
+                fontWeight: 500,
+                textAlign: 'right',
+                color: dead ? 'var(--signal-bad)' : jitterColor(ratio),
+              }}
+            >
+              {dead ? '断' : `${(ratio * 100).toFixed(0)}%`}
+            </span>
+          </div>
+        )
+      })}
     </CardFrame>
   )
 }

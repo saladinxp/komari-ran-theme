@@ -17,16 +17,10 @@ import {
   daysUntil,
   formatBps,
   formatBytes,
+  formatDate,
   formatUptimeShort,
   resolveRamPercent,
 } from '@/utils/format'
-
-function fmtIsoDate(iso?: string): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
 
 /** Name, region plate and spec line; sits on the panel's title rail. */
 export function NodeHeading({ node, record }: { node: KomariNode; record?: KomariRecord }) {
@@ -270,7 +264,7 @@ export function NodeVitals({ node, record }: { node: KomariNode; record?: Komari
             label: 'EXPIRES',
             value: (
               <span title={typeof days === 'number' ? `${days}d` : undefined}>
-                {fmtIsoDate(node.expired_at)}
+                {formatDate(node.expired_at)}
               </span>
             ),
             color: expColor,

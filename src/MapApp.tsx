@@ -54,7 +54,7 @@ export default function MapApp() {
   const { nodes, records, config, conn, lastUpdate } = useKomari()
 
   // embed 模式:被 iframe 嵌入时的精简渲染。
-  //   ?embed=1                 — Hub 卡片用,完整 WorldMapPro
+  //   ?embed=1&uuid=           — Hub 卡片用,完整 WorldMapPro,高亮 uuid 对应的节点
   //   ?embed=visitor&lat=&lon= — VisitorAlert 用,纯静态地图 + 一个高亮焦点
   //                               不调 useKomari、不画节点,零额外开销
   // 用 useState 一次性读取(URL 不会变),避免每次渲染都查 location。
@@ -62,7 +62,7 @@ export default function MapApp() {
     if (typeof window === 'undefined') return null
     const sp = new URLSearchParams(window.location.search)
     const v = sp.get('embed')
-    if (v === '1') return { mode: 'hub' as const }
+    if (v === '1') return { mode: 'hub' as const, uuid: sp.get('uuid') ?? undefined }
     if (v === 'visitor') {
       const lat = parseFloat(sp.get('lat') ?? '')
       const lon = parseFloat(sp.get('lon') ?? '')
@@ -73,6 +73,8 @@ export default function MapApp() {
     return null
   })
   const embed = embedConfig !== null
+  // The preview is as wide as its card, not as the screen: judge it by its own width.
+  const tiny = typeof window !== 'undefined' && window.innerWidth < 420
 
   useEffect(() => {
     document.body.setAttribute('data-theme', theme)
@@ -197,10 +199,9 @@ export default function MapApp() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: 8,
         }}
       >
-        {isMobile ? (
+        {tiny ? (
           <div
             style={{
               fontFamily: 'var(--font-mono)',
@@ -218,7 +219,8 @@ export default function MapApp() {
           <WorldMapPro
             nodes={displayNodes}
             records={displayRecords}
-            activeUuid={hubTargetUuid}
+            activeUuid={embedConfig?.mode === 'hub' ? (embedConfig.uuid ?? hubTargetUuid) : hubTargetUuid}
+            preview
           />
         )}
       </div>

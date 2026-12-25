@@ -1,5 +1,4 @@
-import { memo } from 'react'
-import { useCallback } from 'react'
+import { memo, useCallback } from 'react'
 import { useElementWidth } from '@/hooks/useElementWidth'
 import {
   ChartTooltipOverlay,
@@ -59,16 +58,22 @@ function DualSeriesChart_({
 }: Props) {
   const [wrapRef, w] = useElementWidth<HTMLDivElement>(initialWidth)
 
-  const pad = { top: 12, right: 36, bottom: 18, left: 8 }
+  const fmtV = formatValue ?? ((v: number) => `${bytesShort(v)}/s`)
+  const fmtY = formatY ?? bytesShort
+  const yLabels = Array.from({ length: 5 }, (_, i) => fmtY(yMax - (i / 4) * (yMax - yMin)))
+  // The right margin holds the y labels: 9px mono plus tracking is ~6px a glyph.
+  const pad = {
+    top: 12,
+    right: Math.max(26, Math.max(...yLabels.map((l) => l.length)) * 6 + 10),
+    bottom: 20,
+    left: 8,
+  }
   const innerW = Math.max(0, w - pad.left - pad.right)
   const innerH = height - pad.top - pad.bottom
   const range = yMax - yMin || 1
   const xDivs = Math.max(1, (xLabels?.length ?? 7) - 1)
   const len = series[0]?.data.length ?? 0
   const stepX = len > 1 ? innerW / (len - 1) : 0
-
-  const fmtV = formatValue ?? ((v: number) => `${bytesShort(v)}/s`)
-  const fmtY = formatY ?? bytesShort
 
   const resolve = useCallback(
     (svgX: number, svgY: number): TooltipPoint | null => {
@@ -235,8 +240,7 @@ function DualSeriesChart_({
           </text>
         ))}
         {/* y-axis labels */}
-        {Array.from({ length: 5 }, (_, i) => {
-          const v = yMax - (i / 4) * range
+        {yLabels.map((label, i) => {
           const y = pad.top + (i / 4) * innerH
           return (
             <text
@@ -248,7 +252,7 @@ function DualSeriesChart_({
               fontFamily="var(--font-mono)"
               letterSpacing="0.1em"
             >
-              {fmtY(v)}
+              {label}
             </text>
           )
         })}

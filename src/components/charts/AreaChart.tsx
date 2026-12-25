@@ -1,5 +1,4 @@
-import { memo } from 'react'
-import { useCallback } from 'react'
+import { memo, useCallback, useId } from 'react'
 import { useElementWidth } from '@/hooks/useElementWidth'
 import {
   ChartTooltipOverlay,
@@ -7,8 +6,10 @@ import {
   useChartTooltip,
   type TooltipPoint,
 } from './ChartTooltip'
+import { linePath, nearestReading, seriesRuns, type Point } from './seriesPath'
 
 interface Props {
+  /** One reading per bucket; NaN where there was none. */
   data: number[]
   /** Initial / fallback width — actual width adapts to parent via ResizeObserver. */
   width?: number
@@ -28,6 +29,8 @@ interface Props {
   times?: number[]
   /** Optional formatter for the tooltip value (gets units etc). Defaults to v.toFixed(1). */
   formatValue?: (v: number) => string
+  /** Labels spread evenly under the plot; the vertical grid follows them. */
+  xLabels?: string[]
 }
 
 /**
@@ -44,21 +47,34 @@ function AreaChart_({
   yMax = 100,
   threshold,
   gridY = 4,
-  gridX = 6,
+  gridX: gridXProp = 6,
   gradientId,
   formatY,
   times,
   formatValue,
+  xLabels,
 }: Props) {
   const [wrapRef, w] = useElementWidth<HTMLDivElement>(initialWidth)
+  const autoId = useId()
 
-  const pad = { top: 12, right: 36, bottom: 18, left: 8 }
+  const formatLabel = formatY ?? ((v: number) => v.toFixed(0))
+  const yLabels = Array.from({ length: gridY + 1 }, (_, i) =>
+    formatLabel(yMax - (i / gridY) * (yMax - yMin)),
+  )
+  const gridX = xLabels ? Math.max(1, xLabels.length - 1) : gridXProp
+  // The right margin holds the y labels: 9px mono plus tracking is ~6px a glyph.
+  const pad = {
+    top: 12,
+    right: Math.max(26, Math.max(...yLabels.map((l) => l.length)) * 6 + 10),
+    bottom: xLabels ? 20 : 8,
+    left: 8,
+  }
   const innerW = Math.max(0, w - pad.left - pad.right)
   const innerH = height - pad.top - pad.bottom
   const range = yMax - yMin || 1
   const stepX = data.length > 1 ? innerW / (data.length - 1) : 0
 
-  const id = gradientId ?? `grad-${Math.random().toString(36).slice(2, 8)}`
+  const id = gradientId ?? `grad-${autoId.replace(/\W/g, '')}`
 
   const fmt = formatValue ?? ((v: number) => v.toFixed(1))
 
@@ -66,7 +82,11 @@ function AreaChart_({
     (svgX: number): TooltipPoint | null => {
       if (data.length === 0 || stepX === 0) return null
       const localX = svgX - pad.left
-      const idx = Math.max(0, Math.min(data.length - 1, Math.round(localX / stepX)))
+      const idx = nearestReading(
+        data,
+        Math.max(0, Math.min(data.length - 1, Math.round(localX / stepX))),
+      )
+      if (idx < 0) return null
       const v = data[idx]
       const cx = pad.left + idx * stepX
       const cy =
@@ -108,19 +128,16 @@ function AreaChart_({
     )
   }
 
-  const pts = data.map(
-    (d, i) =>
-      [
+  const floor = pad.top + innerH
+  const lines = seriesRuns(data).map((run) =>
+    run.map(
+      (i): Point => [
         pad.left + i * stepX,
-        pad.top + innerH - ((Math.max(yMin, Math.min(yMax, d)) - yMin) / range) * innerH,
-      ] as [number, number],
+        floor - ((Math.max(yMin, Math.min(yMax, data[i])) - yMin) / range) * innerH,
+      ],
+    ),
   )
-  const path = pts
-    .map((p, i) => (i === 0 ? `M${p[0]},${p[1]}` : `L${p[0]},${p[1]}`))
-    .join(' ')
-  const fillPath = `${path} L${pad.left + innerW},${pad.top + innerH} L${pad.left},${pad.top + innerH} Z`
-
-  const formatLabel = formatY ?? ((v: number) => v.toFixed(0))
+  const last = lines[lines.length - 1]?.at(-1)
 
   // Combine refs: useElementWidth and useChartTooltip both want the wrapper.
   const setRefs = (el: HTMLDivElement | null) => {
@@ -189,31 +206,42 @@ function AreaChart_({
             <stop offset="100%" stopColor={color} stopOpacity="0" />
           </linearGradient>
         </defs>
-        <path d={fillPath} fill={`url(#${id})`} />
-        {/* line */}
-        <path
-          d={path}
-          stroke={color}
-          strokeWidth={1.4}
-          fill="none"
-          strokeLinejoin="round"
-        />
-        {/* current dot */}
-        {pts.length > 0 && (
-          <>
-            <circle cx={pts[pts.length - 1][0]} cy={pts[pts.length - 1][1]} r="2.5" fill={color} />
-            <circle
-              cx={pts[pts.length - 1][0]}
-              cy={pts[pts.length - 1][1]}
-              r="5"
-              fill={color}
-              opacity="0.2"
+        {lines.map((pts, i) => (
+          <g key={`run${i}`}>
+            <path
+              d={`${linePath(pts)} L${pts[pts.length - 1][0]},${floor} L${pts[0][0]},${floor} Z`}
+              fill={`url(#${id})`}
             />
+            {pts.length > 1 ? (
+              <path d={linePath(pts)} stroke={color} strokeWidth={1.4} fill="none" strokeLinejoin="round" />
+            ) : (
+              <circle cx={pts[0][0]} cy={pts[0][1]} r={1.4} fill={color} />
+            )}
+          </g>
+        ))}
+        {/* current dot */}
+        {last && (
+          <>
+            <circle cx={last[0]} cy={last[1]} r="2.5" fill={color} />
+            <circle cx={last[0]} cy={last[1]} r="5" fill={color} opacity="0.2" />
           </>
         )}
+        {xLabels?.map((label, i) => (
+          <text
+            key={`xt${i}`}
+            x={pad.left + (i / gridX) * innerW}
+            y={height - 4}
+            textAnchor={i === 0 ? 'start' : i === gridX ? 'end' : 'middle'}
+            fontSize="9"
+            fill="var(--fg-3)"
+            fontFamily="var(--font-mono)"
+            letterSpacing="0.1em"
+          >
+            {label}
+          </text>
+        ))}
         {/* y-axis labels (right side) */}
-        {Array.from({ length: gridY + 1 }, (_, i) => {
-          const v = yMax - (i / gridY) * range
+        {yLabels.map((label, i) => {
           const y = pad.top + (i / gridY) * innerH
           return (
             <text
@@ -225,7 +253,7 @@ function AreaChart_({
               fontFamily="var(--font-mono)"
               letterSpacing="0.1em"
             >
-              {formatLabel(v)}
+              {label}
             </text>
           )
         })}

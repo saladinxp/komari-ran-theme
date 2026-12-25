@@ -3,8 +3,13 @@ import { Sidebar } from '@/components/panels/Sidebar'
 import { Topbar } from '@/components/panels/Topbar'
 import { CardFrame } from '@/components/panels/CardFrame'
 import { Footer } from '@/components/panels/Footer'
+import { RailReading, ReadingRow } from '@/components/panels/PanelRows'
+import { SpecStrip, type Spec } from '@/components/panels/SpecStrip'
+import { SystemStatusFooter } from '@/components/v2/SystemStatusFooter'
+import { BlockMeter } from '@/components/atoms/BlockMeter'
 import { Etch } from '@/components/atoms/Etch'
 import { Numeric } from '@/components/atoms/Numeric'
+import { ReadoutGrid } from '@/components/atoms/ReadoutGrid'
 import { SerialPlate } from '@/components/atoms/SerialPlate'
 import { Segmented } from '@/components/atoms/Segmented'
 import { StatusBadge } from '@/components/atoms/StatusBadge'
@@ -12,10 +17,11 @@ import { StatusDot } from '@/components/atoms/StatusDot'
 import { Tabs } from '@/components/atoms/Tabs'
 import { AreaChart } from '@/components/charts/AreaChart'
 import { DualSeriesChart } from '@/components/charts/DualSeriesChart'
-import { PingChart } from '@/components/charts/PingChart'
 import { RadialGauge } from '@/components/charts/RadialGauge'
+import { seriesMax } from '@/components/charts/seriesPath'
 import type { KomariNode, KomariPublicConfig, KomariRecord } from '@/types/komari'
 import {
+  formatBps,
   formatBytes,
   formatPercent,
   formatUptime,
@@ -23,9 +29,14 @@ import {
   daysUntil,
   resolveRamPercent,
 } from '@/utils/format'
-import { bucketLoadHistory, hasLoadData } from '@/utils/load'
-import { aggregatePingByTarget, hasPingData } from '@/utils/ping'
-import type { PingTask } from '@/api/client'
+import { bucketLoadHistory, hasLoadData, highLoadLimit } from '@/utils/load'
+import { aggregatePingByTarget, hasPingData, type PingTargetSeries } from '@/utils/ping'
+import { parseBilling } from '@/utils/billing'
+import { nodeToCityLabel } from '@/utils/cities'
+import { regionToISO } from '@/utils/region'
+import { expiryLevel, LEVEL_COLOR, loadLevel, usageLevel, type Level } from '@/utils/status'
+import { timeAxisLabels } from '@/utils/timeAxis'
+import { nodeStatus } from '@/hooks/v2'
 import { getRecordRetentionHours } from '@/utils/retention'
 import { contentFs } from '@/utils/fontScale'
 import { parseMetricsDisplay, resolveMetricsForm } from '@/utils/metricsDisplay'
@@ -42,7 +53,7 @@ interface WindowSpec {
   label: string
   hours: number
   buckets: number
-  /** 7 X-axis tick labels for the chart, evenly spaced, oldest → newest. */
+  /** X-axis tick labels, evenly spaced, oldest → newest. */
   xLabels: string[]
   /** Title suffix shown on the chart cards. */
   titleSuffix: string
@@ -52,15 +63,6 @@ function fWindowLabel(hours: number): string {
   if (hours < 24) return `${hours}H`
   const d = Math.round(hours / 24)
   return `${d}D`
-}
-
-function fXLabels(hours: number): string[] {
-  return Array.from({ length: 7 }, (_, i) => {
-    if (i === 6) return 'now'
-    const remaining = hours * (1 - i / 6)
-    if (remaining < 24) return `-${Math.round(remaining)}h`
-    return `-${Math.round(remaining / 24)}d`
-  })
 }
 
 function buildWindows(retentionHours: number): WindowSpec[] {
@@ -75,7 +77,7 @@ function buildWindows(retentionHours: number): WindowSpec[] {
     label: fWindowLabel(h),
     hours: h,
     buckets: Math.min(120, Math.max(60, Math.round(h * 2))),
-    xLabels: fXLabels(h),
+    xLabels: timeAxisLabels(h),
     titleSuffix: fWindowLabel(h),
   }))
 }
@@ -181,7 +183,13 @@ export function NodeDetailPage({
           minHeight: '100vh',
         }}
       >
-        <Sidebar active="nodes" mobileOpen={drawer.open} onMobileClose={drawer.onClose} hubTargetUuid={hubTargetUuid} />
+        <Sidebar
+        active="nodes"
+        mobileOpen={drawer.open}
+        onMobileClose={drawer.onClose}
+        hubTargetUuid={hubTargetUuid}
+        status={<SystemStatusFooter conn={conn} lastUpdate={lastUpdate} />}
+      />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           <Topbar
             title={siteName}
@@ -261,32 +269,43 @@ export function NodeDetailPage({
       : 0
   const days = daysUntil(node.expired_at)
 
-  const status: 'good' | 'warn' | 'bad' = !online
-    ? 'bad'
-    : cpu > 80 || ramPct > 90
-      ? 'warn'
-      : 'good'
+  const status = nodeStatus(record)
+  const loadLimit = highLoadLimit(node)
 
-  const subtitle = `${node.region ?? '—'} · ${node.ip ?? '—'} · UP ${online ? formatUptime(record?.uptime) : '—'}`
+  // Guests don't get the address, so the line is built from what is there.
+  const subtitle = [
+    regionToISO(node.region) ?? node.region,
+    nodeToCityLabel(node),
+    node.ip,
+    online ? `UP ${formatUptime(record?.uptime)}` : 'OFFLINE',
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   const haveLoadHistory = hasLoadData(history.load)
-  const cpuHist = buckets.cpu
-  const memHist = buckets.ram
-  const netUpHist = buckets.netOut
-  const netDownHist = buckets.netIn
+  const totalUp = record?.network_total_up ?? 0
+  const totalDown = record?.network_total_down ?? 0
+  const count = (v?: number) => (online && v != null ? v.toLocaleString('en-US') : '—')
+
+  // Older backends send no ping in the live frame. Fall back to the primary
+  // target: the lowest task id, which is the first row of the admin's list.
+  const primary = pingTargets[0]
+  const latency = record?.ping ?? primary?.task.avg ?? primary?.latest
+  const loss = record?.loss ?? primary?.task.loss
+  const primaryName = record?.ping == null && primary ? primary.task.name : 'LIVE'
 
   // Specs strip
   // Try to extract kernel from os string (e.g. "Debian GNU/Linux 13 · 6.1.0-26 · amd64").
   const osStr = record?.os ?? node.os ?? ''
   const osParts = osStr.split(/[·•]/).map((s) => s.trim()).filter(Boolean)
   const osBase = osParts[0] || '—'
-  const kernelHint = osParts.find((p) => /^\d+\.\d+/.test(p))
+  const kernel = node.kernel_version || osParts.find((p) => /^\d+\.\d+/.test(p))
 
-  const specs = [
+  const specs: Spec[] = [
     {
       label: 'CPU',
-      value: node.cpu_name ?? record?.cpu_model ?? '—',
-      sub: node.cpu_cores ? `${node.cpu_cores}-CORE` : undefined,
+      value: node.cpu_name || record?.cpu_model || '—',
+      sub: node.cpu_cores ? `${node.cpu_cores} CORES` : undefined,
     },
     {
       label: 'MEMORY',
@@ -306,12 +325,13 @@ export function NodeDetailPage({
     {
       label: 'OS · KERNEL',
       value: osBase,
-      sub: kernelHint,
+      sub: kernel,
     },
     {
       label: 'EXPIRE',
-      value: days != null ? `${days} 天` : '—',
-      sub: node.price != null ? `$${node.price}/月` : undefined,
+      value: days == null ? '—' : days < 0 ? '已过期' : `${days} 天`,
+      sub: parseBilling(node)?.display,
+      color: expiryLevel(days) === 'good' ? undefined : LEVEL_COLOR[expiryLevel(days)],
     },
   ]
 
@@ -324,7 +344,13 @@ export function NodeDetailPage({
         fontFamily: 'var(--font-sans)',
       }}
     >
-      <Sidebar active="nodes" mobileOpen={drawer.open} onMobileClose={drawer.onClose} hubTargetUuid={hubTargetUuid} />
+      <Sidebar
+        active="nodes"
+        mobileOpen={drawer.open}
+        onMobileClose={drawer.onClose}
+        hubTargetUuid={hubTargetUuid}
+        status={<SystemStatusFooter conn={conn} lastUpdate={lastUpdate} />}
+      />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <Topbar
@@ -342,253 +368,140 @@ export function NodeDetailPage({
         />
 
         <main className="app-main" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          {/* Back link + status */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-            <a
-              href={hashFor({ name: 'nodes' })}
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(10),
-                color: 'var(--fg-2)',
-                letterSpacing: '0.14em',
-                textDecoration: 'none',
-                textTransform: 'uppercase',
-              }}
-            >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <a href={hashFor({ name: 'nodes' })} className="rail-btn">
               ← All nodes
             </a>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <SerialPlate>UUID · {uuid.slice(0, 8).toUpperCase()}</SerialPlate>
               <StatusBadge
                 status={status}
-                label={status === 'good' ? 'ONLINE' : status === 'warn' ? 'DEGRADED' : 'OFFLINE'}
+                label={{ good: 'ONLINE', warn: 'DEGRADED', bad: 'OFFLINE' }[status]}
               />
+              <a
+                href={hashFor({ name: 'hub', uuid })}
+                title="HUB · 单节点驾驶舱视图"
+                className="rail-btn"
+              >
+                Hub →
+              </a>
             </div>
           </div>
 
-          {/* Specs strip — 桌面 N 列横排;移动端 2 列网格,允许换行
-              不让数字被省略号吃掉(原来 6 列在 380px 屏每格只剩 ~50px) */}
-          <div
-            className="precision-card"
-            style={{
-              padding: 14,
-              display: 'grid',
-              gridTemplateColumns: isMobile
-                ? 'repeat(2, 1fr)'
-                : `repeat(${specs.length}, 1fr)`,
-              rowGap: isMobile ? 12 : 0,
-            }}
-          >
-            {specs.map((s, i) => {
-              // 移动端 2 列:右侧那列(奇数 index)无右边框,最后一行无下边框
-              const isLastCol = isMobile ? i % 2 === 1 : i === specs.length - 1
-              const totalRows = isMobile ? Math.ceil(specs.length / 2) : 1
-              const myRow = isMobile ? Math.floor(i / 2) : 0
-              const isLastRow = myRow === totalRows - 1
-              return (
-                <div
-                  key={s.label}
-                  style={{
-                    padding: isMobile ? '6px 10px' : '6px 12px',
-                    borderRight: !isLastCol ? '1px solid var(--edge-engrave)' : 'none',
-                    borderBottom:
-                      isMobile && !isLastRow ? '1px solid var(--edge-engrave)' : 'none',
-                    paddingBottom: isMobile && !isLastRow ? 12 : undefined,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 3,
-                    minWidth: 0,
-                  }}
-                >
-                  <Etch>{s.label}</Etch>
-                  <span
-                    style={{
-                      fontSize: contentFs(13),
-                      fontWeight: 500,
-                      fontFamily: 'var(--font-mono)',
-                      letterSpacing: '-0.01em',
-                      color: 'var(--fg-0)',
-                      // 桌面保留 nowrap+ellipsis(列窄了也能 hover 看 title);
-                      // 移动端允许换行,优先信息完整
-                      whiteSpace: isMobile ? 'normal' : 'nowrap',
-                      overflow: isMobile ? 'visible' : 'hidden',
-                      textOverflow: isMobile ? 'clip' : 'ellipsis',
-                      wordBreak: isMobile ? 'break-word' : 'normal',
-                      lineHeight: isMobile ? 1.25 : undefined,
-                    }}
-                    title={String(s.value)}
-                  >
-                    {s.value}
-                  </span>
-                  {s.sub && <Etch size={8}>{s.sub}</Etch>}
-                </div>
-              )
-            })}
-          </div>
+          <SpecStrip items={specs} />
 
-          {/* Live metrics — 三种形态:
-              - auto: 桌面 RadialGauge / 移动数字卡(默认)
-              - gauge: 强制 RadialGauge(任何屏幕)
-              - numeric: 强制大数字卡(任何屏幕)
-              数字卡形态在移动端走 2x2+1(LOAD AVG 居中);桌面端走 5 列横排。 */}
+          {/* Dials on desktop, large numbers on phones, unless the admin fixed one form. */}
           {(() => {
-            const metrics = [
+            // Offline nodes keep their last record; NaN shows as "—" with an unlit dial.
+            const live = (v: number) => (online ? v : NaN)
+            const pct1 = (v: number) => v.toFixed(1)
+            const metrics: {
+              label: string
+              value: number
+              unit: string
+              max: number
+              fmt: (v: number) => string
+              level: Level
+            }[] = [
+              { label: 'CPU', value: live(cpu), unit: '%', max: 100, fmt: pct1, level: usageLevel(cpu) },
               {
-                key: 'cpu',
-                label: 'CPU',
-                value: online ? cpu : 0,
-                unit: '%',
-                max: 100,
-                fmt: (v: number) => v.toFixed(1),
-                status: cpu > 80 ? 'bad' : cpu > 60 ? 'warn' : 'good',
-              },
-              {
-                key: 'mem',
                 label: 'MEMORY',
-                value: online ? ramPct : 0,
+                value: live(ramPct),
                 unit: '%',
                 max: 100,
-                fmt: (v: number) => v.toFixed(1),
-                status: ramPct > 80 ? 'bad' : ramPct > 60 ? 'warn' : 'good',
+                fmt: pct1,
+                level: usageLevel(ramPct),
               },
               {
-                key: 'disk',
                 label: 'DISK',
-                value: online ? diskPct : 0,
+                value: live(diskPct),
                 unit: '%',
                 max: 100,
-                fmt: (v: number) => v.toFixed(1),
-                status: diskPct > 85 ? 'bad' : diskPct > 70 ? 'warn' : 'good',
+                fmt: pct1,
+                level: usageLevel(diskPct),
               },
               {
-                key: 'net',
+                // Both directions together
                 label: 'NETWORK',
-                value: online ? (record?.network_tx ?? 0) / 1024 / 1024 : 0,
+                value: live(((record?.network_tx ?? 0) + (record?.network_rx ?? 0)) / 1024 / 1024),
                 unit: 'MB/s',
                 max: 100,
-                fmt: (v: number) => v.toFixed(1),
-                status: 'good' as const,
+                fmt: (v) => v.toFixed(v < 10 ? 2 : 1),
+                level: 'good',
               },
               {
-                key: 'load',
                 label: 'LOAD AVG',
-                value: online ? (record?.load1 ?? 0) : 0,
+                value: live(record?.load1 ?? 0),
                 unit: '',
-                max: Math.max(8, (node.cpu_cores ?? 1) * 2),
-                fmt: (v: number) => v.toFixed(2),
-                status:
-                  (record?.load1 ?? 0) > (node.cpu_cores ?? 1) * 1.5
-                    ? 'bad'
-                    : (record?.load1 ?? 0) > (node.cpu_cores ?? 1)
-                      ? 'warn'
-                      : 'good',
+                max: loadLimit * 1.5,
+                fmt: (v) => v.toFixed(2),
+                level: loadLevel(record?.load1, loadLimit),
               },
-            ] as const
-
-            if (metricsForm === 'numeric') {
-              // 移动端 2 列(LOAD AVG 跨列居中) / 桌面端 5 列横排
-              const numCols = isMobile ? 2 : metrics.length
-              return (
-                <div
-                  className="precision-card"
-                  style={{
-                    padding: 12,
-                    display: 'grid',
-                    gridTemplateColumns: `repeat(${numCols}, 1fr)`,
-                    gap: 8,
-                  }}
-                >
-                  {metrics.map((m, i) => {
-                    const colorVar =
-                      m.status === 'bad'
-                        ? 'var(--signal-bad)'
-                        : m.status === 'warn'
-                          ? 'var(--signal-warn)'
-                          : 'var(--fg-0)'
-                    const pct = Math.max(0, Math.min(100, (m.value / m.max) * 100))
-                    // 移动端 5 项时让最后一项(LOAD AVG)跨两列居中,避免奇数留空。
-                    // 桌面端 5 列直接铺满,不需要跨列。
-                    const isOdd =
-                      isMobile && metrics.length % 2 === 1 && i === metrics.length - 1
-                    return (
-                      <div
-                        key={m.key}
-                        style={{
-                          gridColumn: isOdd ? '1 / -1' : undefined,
-                          padding: '14px 14px 12px',
-                          border: '1px solid var(--edge-engrave)',
-                          background: 'var(--bg-1)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 6,
-                          minWidth: 0,
-                          position: 'relative',
-                        }}
-                      >
-                        <Etch>{m.label}</Etch>
-                        <Numeric
-                          value={m.fmt(m.value)}
-                          unit={m.unit || undefined}
-                          size={32}
-                          weight={500}
-                          color={colorVar}
-                        />
-                        {/* 底部 2px 进度条 — 仪表盘的隐喻替代品 */}
-                        <div
-                          style={{
-                            position: 'absolute',
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            height: 2,
-                            background: 'var(--edge-engrave)',
-                          }}
-                        >
-                          <div
-                            style={{
-                              width: `${pct}%`,
-                              height: '100%',
-                              background:
-                                m.status === 'bad'
-                                  ? 'var(--signal-bad)'
-                                  : m.status === 'warn'
-                                    ? 'var(--signal-warn)'
-                                    : 'var(--signal-good)',
-                              transition: 'width 0.4s ease',
-                            }}
-                          />
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              )
-            }
-
-            // 桌面:保留原 5 个 RadialGauge
+            ]
+            // Two columns on phones; the fifth reading takes the last row to itself.
+            const cols = isMobile ? 2 : metrics.length
+            const numeric = metricsForm === 'numeric'
             return (
               <div
                 className="precision-card"
-                style={{
-                  padding: '20px 16px',
-                  display: 'flex',
-                  justifyContent: 'space-around',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: 16,
-                }}
+                style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
               >
-                {metrics.map((m) => (
-                  <RadialGauge
-                    key={m.key}
-                    value={m.value}
-                    max={m.max}
-                    size={140}
-                    label={m.label}
-                    unit={m.unit}
-                    status={m.status}
-                  />
-                ))}
+                {metrics.map((m, i) => {
+                  const col = i % cols
+                  const alone = col === 0 && i === metrics.length - 1
+                  return (
+                    <div
+                      key={m.label}
+                      style={{
+                        gridColumn: alone ? '1 / -1' : undefined,
+                        padding: numeric ? '14px 16px' : '18px 8px 6px',
+                        borderRight:
+                          col < cols - 1 && !alone ? '1px solid var(--edge-engrave)' : 'none',
+                        borderTop: i >= cols ? '1px solid var(--edge-engrave)' : 'none',
+                        boxShadow: col > 0 ? 'inset 1px 0 0 var(--edge-mid)' : 'none',
+                        minWidth: 0,
+                      }}
+                    >
+                      {numeric ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          <Etch>{m.label}</Etch>
+                          <Numeric
+                            value={Number.isFinite(m.value) ? m.fmt(m.value) : '—'}
+                            unit={m.unit || undefined}
+                            size={28}
+                            color={m.level === 'good' ? 'var(--fg-0)' : LEVEL_COLOR[m.level]}
+                          />
+                          <BlockMeter
+                            value={Number.isFinite(m.value) ? (m.value / m.max) * 100 : 0}
+                            blocks={alone ? 48 : 24}
+                            height={5}
+                            color={LEVEL_COLOR[m.level]}
+                          />
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', justifyContent: 'center' }}>
+                          <RadialGauge
+                            value={m.value}
+                            max={m.max}
+                            size={isMobile ? 128 : 148}
+                            label={m.label}
+                            unit={m.unit}
+                            status={m.level}
+                            format={m.fmt}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             )
           })()}
@@ -618,52 +531,23 @@ export function NodeDetailPage({
               active={tab}
               onChange={(t) => setTab(t as 'overview' | 'latency')}
             />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <a
-                href={hashFor({ name: 'hub', uuid })}
-                title="HUB · 单节点驾驶舱视图"
-                style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: contentFs(10),
-                  letterSpacing: '0.18em',
-                  textTransform: 'uppercase',
-                  padding: '6px 12px',
-                  background: 'var(--bg-1)',
-                  color: 'var(--accent-bright)',
-                  border: '1px solid var(--edge-engrave)',
-                  borderLeft: '2px solid var(--accent)',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  textDecoration: 'none',
-                  fontWeight: 600,
-                }}
-              >
-                HUB →
-              </a>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Etch>WINDOW</Etch>
-                <Segmented
-                  size="sm"
-                  value={activeWindowKey}
-                  onChange={(v) => setWindowKey(v as WindowKey)}
-                  options={availableWindows.map((w) => ({ value: w.key, label: w.label }))}
-                />
-              </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Etch>WINDOW</Etch>
+              <Segmented
+                size="sm"
+                value={activeWindowKey}
+                onChange={(v) => setWindowKey(v as WindowKey)}
+                options={availableWindows.map((w) => ({ value: w.key, label: w.label }))}
+              />
             </div>
           </div>
 
           {tab === 'overview' && (
             <>
-              {/* Charts grid — desktop 2×2, mobile stacks single-column.
-                  Side-by-side AreaCharts on iPhone make each chart ~150px wide
-                  which collapses sample density into mush; vertical stack
-                  preserves readability. */}
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr',
+                  gridTemplateColumns: isMobile ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))',
                   gap: 16,
                 }}
               >
@@ -671,42 +555,44 @@ export function NodeDetailPage({
                   title={`CPU · ${windowSpec.titleSuffix}`}
                   code="C · 01"
                   action={
-                    <Etch>
-                      {haveLoadHistory
-                        ? `${history.load.count} SAMPLES`
-                        : history.loading
-                          ? 'LOADING'
-                          : 'NO DATA'}
-                    </Etch>
+                    <RailReading color={usageLevel(cpu) === 'bad' ? LEVEL_COLOR.bad : 'var(--signal-info)'}>
+                      {online ? `${cpu.toFixed(1)}%` : '—'}
+                    </RailReading>
                   }
                 >
                   <ChartOrEmpty empty={!haveLoadHistory}>
                     <AreaChart
-                      data={cpuHist}
+                      data={buckets.cpu}
                       times={bucketTimes}
+                      xLabels={windowSpec.xLabels}
                       formatValue={(v) => `${v.toFixed(1)}%`}
-                      width={400}
-                      height={150}
-                      color="var(--accent)"
-                      yMin={0}
+                      height={160}
+                      color="var(--signal-info)"
                       yMax={100}
                       threshold={80}
                       gradientId="ndt-cpu"
                     />
                   </ChartOrEmpty>
                 </CardFrame>
-                <CardFrame title={`Memory · ${windowSpec.titleSuffix}`} code="C · 02">
+                <CardFrame
+                  title={`Memory · ${windowSpec.titleSuffix}`}
+                  code="C · 02"
+                  action={
+                    <RailReading color={usageLevel(ramPct) === 'bad' ? LEVEL_COLOR.bad : 'var(--accent)'}>
+                      {online ? `${ramPct.toFixed(1)}%` : '—'}
+                    </RailReading>
+                  }
+                >
                   <ChartOrEmpty empty={!haveLoadHistory}>
                     <AreaChart
-                      data={memHist}
+                      data={buckets.ram}
                       times={bucketTimes}
+                      xLabels={windowSpec.xLabels}
                       formatValue={(v) => `${v.toFixed(1)}%`}
-                      width={400}
-                      height={150}
-                      color="var(--signal-info)"
-                      yMin={0}
+                      height={160}
+                      color="var(--accent)"
                       yMax={100}
-                      threshold={85}
+                      threshold={80}
                       gradientId="ndt-mem"
                     />
                   </ChartOrEmpty>
@@ -714,19 +600,22 @@ export function NodeDetailPage({
                 <CardFrame
                   title={`Disk · ${windowSpec.titleSuffix}`}
                   code="C · 03"
-                  action={<Etch>USAGE %</Etch>}
+                  action={
+                    <RailReading color={usageLevel(diskPct) === 'bad' ? LEVEL_COLOR.bad : 'var(--signal-warn)'}>
+                      {online ? `${diskPct.toFixed(1)}%` : '—'}
+                    </RailReading>
+                  }
                 >
                   <ChartOrEmpty empty={!haveLoadHistory}>
                     <AreaChart
                       data={buckets.disk}
                       times={bucketTimes}
+                      xLabels={windowSpec.xLabels}
                       formatValue={(v) => `${v.toFixed(1)}%`}
-                      width={400}
-                      height={150}
-                      color="var(--signal-good)"
-                      yMin={0}
+                      height={160}
+                      color="var(--signal-warn)"
                       yMax={100}
-                      threshold={85}
+                      threshold={80}
                       gradientId="ndt-disk"
                     />
                   </ChartOrEmpty>
@@ -734,152 +623,90 @@ export function NodeDetailPage({
                 <CardFrame
                   title={`Network · ${windowSpec.titleSuffix}`}
                   code="C · 04"
-                  action={<Etch>↑ / ↓ BYTES/S</Etch>}
+                  action={
+                    <span style={{ display: 'inline-flex', gap: 10 }}>
+                      <RailReading>↑ {online ? formatBps(record?.network_tx ?? 0) : '—'}</RailReading>
+                      <RailReading color="var(--signal-good)">
+                        ↓ {online ? formatBps(record?.network_rx ?? 0) : '—'}
+                      </RailReading>
+                    </span>
+                  }
                 >
                   <ChartOrEmpty empty={!haveLoadHistory}>
-                    <DualNetChart up={netUpHist} down={netDownHist} times={bucketTimes} />
+                    <DualSeriesChart
+                      height={160}
+                      series={[
+                        {
+                          data: buckets.netOut,
+                          label: '↑ TX',
+                          color: 'var(--accent-bright)',
+                          formatGradId: 'ndt-netup',
+                        },
+                        {
+                          data: buckets.netIn,
+                          label: '↓ RX',
+                          color: 'var(--signal-good)',
+                          formatGradId: 'ndt-netdown',
+                        },
+                      ]}
+                      times={bucketTimes}
+                      xLabels={windowSpec.xLabels}
+                      yMax={Math.max(1024, ...buckets.netOut, ...buckets.netIn) * 1.2}
+                    />
                   </ChartOrEmpty>
                 </CardFrame>
               </div>
 
-              {/* Bottom row — Connections (typed counts) / Traffic / Latency */}
+              {/* Three cards on one rhythm: three readings, then the headline */}
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))',
                   gap: 16,
                 }}
               >
-                <CardFrame title="Connections" code="P · 11" action={<Etch>BY KIND</Etch>}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {[
-                      {
-                        l: 'TCP',
-                        v: record?.tcp != null ? record.tcp.toLocaleString() : '—',
-                        s: 'good',
-                      },
-                      {
-                        l: 'UDP',
-                        v: record?.udp != null ? record.udp.toLocaleString() : '—',
-                        s: 'info',
-                      },
-                      {
-                        l: 'PROCESSES',
-                        v: record?.process != null ? record.process.toLocaleString() : '—',
-                        s: (record?.process ?? 0) > 500 ? 'warn' : 'good',
-                      },
-                    ].map((x, i) => (
-                      <div
-                        key={x.l}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '6px 0',
-                          borderBottom: i < 2 ? '1px solid var(--edge-engrave)' : 'none',
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <StatusDot status={x.s as 'good' | 'warn' | 'info'} size={5} />
-                          <span style={{ fontSize: contentFs(11), color: 'var(--fg-1)' }}>{x.l}</span>
-                        </div>
-                        <Numeric value={x.v} size={14} />
-                      </div>
-                    ))}
-                    <div className="seam" style={{ margin: '6px 0' }} />
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'baseline',
-                      }}
-                    >
-                      <Etch>TOTAL</Etch>
-                      <Numeric
-                        value={(
-                          (record?.tcp ?? 0) +
-                          (record?.udp ?? 0)
-                        ).toLocaleString()}
-                        size={20}
-                      />
-                    </div>
-                  </div>
+                <CardFrame title="Connections" code="P · 11" inset action={<Etch>BY KIND</Etch>}>
+                  <ReadingRow label="TCP" dot="good" value={count(record?.tcp)} />
+                  <ReadingRow label="UDP" dot="info" value={count(record?.udp)} />
+                  <ReadingRow label="PROCESSES" dot="good" value={count(record?.process)} />
+                  <ReadingRow
+                    strong
+                    label="SOCKETS"
+                    value={
+                      record?.tcp == null && record?.udp == null
+                        ? '—'
+                        : count((record?.tcp ?? 0) + (record?.udp ?? 0))
+                    }
+                  />
                 </CardFrame>
 
-                <CardFrame title="Traffic" code="T · 11" action={<Etch>SINCE BOOT</Etch>}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <ConnRow
-                      label="↑ TX"
-                      value={online ? formatBytes(record?.network_total_up) : '—'}
-                    />
-                    <div style={{ borderTop: '1px solid var(--edge-engrave)' }} />
-                    <ConnRow
-                      label="↓ RX"
-                      value={online ? formatBytes(record?.network_total_down) : '—'}
-                    />
-                    <div className="seam" style={{ margin: '6px 0' }} />
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'baseline',
-                      }}
-                    >
-                      <Etch>TOTAL</Etch>
-                      <Numeric
-                        value={formatBytes(
-                          (record?.network_total_up ?? 0) + (record?.network_total_down ?? 0),
-                        )}
-                        size={16}
-                      />
-                    </div>
-                  </div>
+                <CardFrame title="Traffic" code="T · 11" inset action={<Etch>SINCE BOOT</Etch>}>
+                  <ReadingRow label="↑ TX" value={online ? formatBytes(totalUp) : '—'} />
+                  <ReadingRow label="↓ RX" value={online ? formatBytes(totalDown) : '—'} />
+                  <ReadingRow
+                    label="↑ SHARE"
+                    value={
+                      online && totalUp + totalDown > 0
+                        ? `${((totalUp / (totalUp + totalDown)) * 100).toFixed(1)}%`
+                        : '—'
+                    }
+                  />
+                  <ReadingRow strong label="TOTAL" value={online ? formatBytes(totalUp + totalDown) : '—'} />
                 </CardFrame>
 
-                <CardFrame title="Latency" code="L · 11">
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {(() => {
-                      // Komari WS frame doesn't carry ping/loss — fall back to
-                      // the "primary" target (lowest task id = first row in
-                      // admin's latency monitor list). Backend already
-                      // computes avg/loss per task, so we just read those.
-                      const primary = [...pingTargets].sort(
-                        (a, b) => a.task.id - b.task.id,
-                      )[0]
-                      const primaryAvg =
-                        primary &&
-                        typeof (primary.task as PingTask).avg === 'number'
-                          ? (primary.task as PingTask).avg
-                          : primary?.latest
-                      const primaryLoss = primary?.task.loss
-                      const latency = record?.ping ?? primaryAvg
-                      const loss = record?.loss ?? primaryLoss
-                      return (
-                        <>
-                          <ConnRow
-                            label="LATENCY"
-                            value={online && latency != null ? `${Math.round(latency)} ms` : '—'}
-                          />
-                          <div style={{ borderTop: '1px solid var(--edge-engrave)' }} />
-                          <ConnRow label="PACKET LOSS" value={formatPercent(loss, 1)} />
-                        </>
-                      )
-                    })()}
-                    <div className="seam" style={{ margin: '6px 0' }} />
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'baseline',
-                      }}
-                    >
-                      <Etch>UPTIME</Etch>
-                      <Numeric
-                        value={online ? formatUptime(record?.uptime) : '—'}
-                        size={14}
-                      />
-                    </div>
-                  </div>
+                <CardFrame title="Latency" code="L · 11" inset action={<Etch>{primaryName}</Etch>}>
+                  <ReadingRow
+                    label="LATENCY"
+                    value={online && latency != null ? Math.round(latency) : '—'}
+                    unit="ms"
+                  />
+                  <ReadingRow
+                    label="PACKET LOSS"
+                    value={formatPercent(loss, 1)}
+                    color={(loss ?? 0) > 5 ? 'var(--signal-warn)' : undefined}
+                  />
+                  <ReadingRow label="TARGETS" value={pingTargets.length || '—'} />
+                  <ReadingRow strong label="UPTIME" value={online ? formatUptime(record?.uptime) : '—'} />
                 </CardFrame>
               </div>
             </>
@@ -946,8 +773,13 @@ export function NodeDetailPage({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: isMobile ? '1fr' : 'repeat(2, minmax(0, 1fr))',
-                    gap: 14,
+                    // Threes fill a row of three where it fits; anything else pairs up.
+                    gridTemplateColumns: isMobile
+                      ? 'minmax(0, 1fr)'
+                      : pingTargets.length % 3 === 0
+                        ? 'repeat(auto-fit, minmax(min(100%, 340px), 1fr))'
+                        : 'repeat(2, minmax(0, 1fr))',
+                    gap: 16,
                   }}
                 >
                   {pingTargets.map((t, i) => (
@@ -956,6 +788,7 @@ export function NodeDetailPage({
                       target={t}
                       index={i}
                       times={bucketTimes}
+                      xLabels={windowSpec.xLabels}
                     />
                   ))}
                 </div>
@@ -975,7 +808,7 @@ function ChartOrEmpty({ empty, children }: { empty: boolean; children: React.Rea
     return (
       <div
         style={{
-          height: 150,
+          height: 160,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -996,214 +829,58 @@ function ChartOrEmpty({ empty, children }: { empty: boolean; children: React.Rea
   return <>{children}</>
 }
 
-/** Network ↑/↓ overlaid in one chart with mirrored emphasis. */
-function DualNetChart({
-  up,
-  down,
-  times,
-}: {
-  up: number[]
-  down: number[]
-  times?: number[]
-}) {
-  // Use PingChart's multi-series machinery — it already handles tooltip-picks-
-  // closest-series. We just relabel the units (B/s instead of ms).
-  const maxV = Math.max(...up, ...down, 1)
-  const yMax = maxV * 1.2 || 1
-  return (
-    <div style={{ position: 'relative' }}>
-      <DualSeriesChart
-        series={[
-          { data: up, label: '↑ TX', color: 'var(--accent-bright)', formatGradId: 'ndt-netup' },
-          { data: down, label: '↓ RX', color: 'var(--signal-good)', formatGradId: 'ndt-netdown' },
-        ]}
-        times={times}
-        yMax={yMax}
-      />
-      {/* Legend */}
-      <div
-        style={{
-          position: 'absolute',
-          top: 6,
-          left: 12,
-          display: 'flex',
-          gap: 10,
-          alignItems: 'center',
-          fontFamily: 'var(--font-mono)',
-          fontSize: contentFs(9),
-          color: 'var(--fg-2)',
-          letterSpacing: '0.1em',
-          background: 'var(--bg-1)',
-          padding: '2px 6px',
-          border: '1px solid var(--edge-engrave)',
-          borderRadius: 2,
-          pointerEvents: 'none',
-        }}
-      >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <span
-            style={{
-              width: 8,
-              height: 2,
-              background: 'var(--accent-bright)',
-              boxShadow: '0 0 3px var(--accent-bright)',
-            }}
-          />
-          ↑ TX
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <span
-            style={{
-              width: 8,
-              height: 2,
-              background: 'var(--signal-good)',
-              boxShadow: '0 0 3px var(--signal-good)',
-            }}
-          />
-          ↓ RX
-        </span>
-      </div>
-    </div>
-  )
-}
-
-/** A single ping target — name, current value, loss%, and a 1H mini area chart. */
+/** One ping target: live, average and loss readings over its own latency curve. */
 function PingTargetCard({
   target,
   index,
   times,
+  xLabels,
 }: {
-  target: { task: { id: number; name: string; loss: number; interval: number }; data: number[]; latest?: number }
+  target: PingTargetSeries
   index: number
   times?: number[]
+  xLabels: string[]
 }) {
   const colors = ['var(--accent)', 'var(--signal-info)', 'var(--signal-good)', 'var(--accent-bright)']
   const color = colors[index % colors.length]
-  const latest = target.latest
-  const loss = target.task.loss ?? 0
-
-  // Auto y-scale based on this target's actual values
-  const peak = Math.max(...target.data, 1)
-  const yMax = Math.ceil((peak * 1.3) / 10) * 10 || 50
-
-  // Status from loss + latency
-  const lossStatus: 'good' | 'warn' | 'bad' = loss > 10 ? 'bad' : loss > 2 ? 'warn' : 'good'
+  const { task, data, latest } = target
+  const loss = task.loss ?? 0
+  const readings = data.filter(Number.isFinite)
+  const avg = task.avg ?? (readings.length ? readings.reduce((a, b) => a + b, 0) / readings.length : undefined)
+  const ms = (v?: number) => (v != null ? `${Math.round(v)} ms` : '—')
 
   return (
-    <div
-      className="precision-card"
-      style={{ display: 'flex', flexDirection: 'column' }}
+    <CardFrame
+      title={task.name}
+      code={`${task.interval}s`}
+      action={<StatusDot status={loss > 10 ? 'bad' : loss > 2 ? 'warn' : 'good'} size={6} />}
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '10px 12px',
-          borderBottom: '1px solid var(--edge-engrave)',
-          background: 'var(--bg-1)',
-          gap: 8,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-          <span
-            style={{
-              width: 8,
-              height: 8,
-              background: color,
-              boxShadow: `0 0 6px ${color}`,
-              borderRadius: 1,
-              flexShrink: 0,
-            }}
-          />
-          <span
-            style={{
-              fontSize: contentFs(12),
-              fontWeight: 600,
-              color: 'var(--fg-0)',
-              letterSpacing: '-0.01em',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-            title={target.task.name}
-          >
-            {target.task.name}
-          </span>
-        </div>
-        <SerialPlate>{target.task.interval}s</SerialPlate>
-      </div>
-
-      <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'baseline',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <Etch>NOW</Etch>
-            <Numeric
-              value={latest != null ? Math.round(latest).toString() : '—'}
-              unit="ms"
-              size={20}
-              weight={500}
-            />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2, alignItems: 'flex-end' }}>
-            <Etch>LOSS</Etch>
-            <span
-              className="mono tnum"
-              style={{
-                fontSize: contentFs(14),
-                fontWeight: 500,
-                color:
-                  lossStatus === 'bad'
-                    ? 'var(--signal-bad)'
-                    : lossStatus === 'warn'
-                      ? 'var(--signal-warn)'
-                      : 'var(--signal-good)',
-              }}
-            >
-              {loss.toFixed(1)}%
-            </span>
-          </div>
-        </div>
-
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <ReadoutGrid
+          columns={3}
+          items={[
+            { label: 'NOW', value: ms(latest) },
+            { label: 'AVG', value: ms(avg) },
+            {
+              label: 'LOSS',
+              value: `${loss.toFixed(1)}%`,
+              color: loss > 10 ? 'var(--signal-bad)' : loss > 2 ? 'var(--signal-warn)' : 'var(--signal-good)',
+            },
+          ]}
+        />
         <AreaChart
-          data={target.data}
+          data={data}
           times={times}
-          formatValue={(v) => `${Math.round(v)} ms`}
-          width={260}
-          height={70}
+          xLabels={xLabels}
+          height={120}
           color={color}
-          yMin={0}
-          yMax={yMax}
+          yMax={Math.ceil((seriesMax(data, 10) * 1.3) / 10) * 10}
           gridY={2}
-          gridX={3}
-          gradientId={`pt-${target.task.id}`}
-          formatY={(v) => `${Math.round(v)}`}
+          gradientId={`pt-${task.id}`}
+          formatValue={ms}
+          formatY={ms}
         />
       </div>
-    </div>
+    </CardFrame>
   )
 }
-
-function ConnRow({ label, value }: { label: string; value: string | number }) {
-  return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        gap: 8,
-      }}
-    >
-      <Etch>{label}</Etch>
-      <Numeric value={value} size={16} weight={500} />
-    </div>
-  )
-}
-

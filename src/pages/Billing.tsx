@@ -10,17 +10,25 @@ import { SerialPlate } from '@/components/atoms/SerialPlate'
 import { Segmented } from '@/components/atoms/Segmented'
 import { StatusDot } from '@/components/atoms/StatusDot'
 import { Icon } from '@/components/atoms/icons'
-import { BarChart } from '@/components/charts/BarChart'
+import { BlockMeter } from '@/components/atoms/BlockMeter'
+import { ReadoutGrid } from '@/components/atoms/ReadoutGrid'
+import { StatusBadge } from '@/components/atoms/StatusBadge'
+import { ColumnChart } from '@/components/charts/ColumnChart'
+import { DialDonut } from '@/components/charts/DialDonut'
+import { EmptyNote, GaugeRow } from '@/components/panels/PanelRows'
+import { SystemStatusFooter } from '@/components/v2/SystemStatusFooter'
+import { nodeStatus } from '@/hooks/v2'
+import { regionToContinent } from '@/utils/continents'
+import { formatDate } from '@/utils/format'
 import { hashFor } from '@/router/route'
 import type { KomariNode, KomariPublicConfig, KomariRecord } from '@/types/komari'
 import { useExchangeRates } from '@/hooks/useExchangeRates'
-import { useMobileDrawer } from '@/hooks/useMediaQuery'
+import { useIsMobile, useMobileDrawer } from '@/hooks/useMediaQuery'
 import {
   parseBilling,
   symbolToCode,
   convert,
   fmtMoney,
-  fmtExpiry,
   reconstructMonthlyCosts,
   type ParsedBilling,
 } from '@/utils/billing'
@@ -59,62 +67,43 @@ const CURRENCY_OPTIONS: { value: DisplayCode; label: string }[] = [
   { value: 'NATIVE', label: '原始' },
 ]
 
-/** Two-letter region prefix → continent label (rough; falls through to OTHER). */
-const CONTINENT_MAP: Record<string, { zh: string; en: string }> = {
-  // Asia
-  CN: { zh: '亚洲', en: 'ASIA' },
-  HK: { zh: '亚洲', en: 'ASIA' },
-  TW: { zh: '亚洲', en: 'ASIA' },
-  JP: { zh: '亚洲', en: 'ASIA' },
-  KR: { zh: '亚洲', en: 'ASIA' },
-  SG: { zh: '亚洲', en: 'ASIA' },
-  IN: { zh: '亚洲', en: 'ASIA' },
-  MY: { zh: '亚洲', en: 'ASIA' },
-  TH: { zh: '亚洲', en: 'ASIA' },
-  VN: { zh: '亚洲', en: 'ASIA' },
-  ID: { zh: '亚洲', en: 'ASIA' },
-  PH: { zh: '亚洲', en: 'ASIA' },
-  // Europe
-  DE: { zh: '欧洲', en: 'EUROPE' },
-  FR: { zh: '欧洲', en: 'EUROPE' },
-  GB: { zh: '欧洲', en: 'EUROPE' },
-  UK: { zh: '欧洲', en: 'EUROPE' },
-  NL: { zh: '欧洲', en: 'EUROPE' },
-  IT: { zh: '欧洲', en: 'EUROPE' },
-  ES: { zh: '欧洲', en: 'EUROPE' },
-  PL: { zh: '欧洲', en: 'EUROPE' },
-  RU: { zh: '欧洲', en: 'EUROPE' },
-  FI: { zh: '欧洲', en: 'EUROPE' },
-  SE: { zh: '欧洲', en: 'EUROPE' },
-  CH: { zh: '欧洲', en: 'EUROPE' },
-  AT: { zh: '欧洲', en: 'EUROPE' },
-  BE: { zh: '欧洲', en: 'EUROPE' },
-  // Americas
-  US: { zh: '北美', en: 'N.AMERICA' },
-  CA: { zh: '北美', en: 'N.AMERICA' },
-  MX: { zh: '北美', en: 'N.AMERICA' },
-  BR: { zh: '南美', en: 'S.AMERICA' },
-  AR: { zh: '南美', en: 'S.AMERICA' },
-  CL: { zh: '南美', en: 'S.AMERICA' },
-  // Oceania
-  AU: { zh: '大洋洲', en: 'OCEANIA' },
-  NZ: { zh: '大洋洲', en: 'OCEANIA' },
-  // Africa
-  ZA: { zh: '非洲', en: 'AFRICA' },
-  EG: { zh: '非洲', en: 'AFRICA' },
+/** Renewal tiers, soonest first. Overdue subscriptions stay in the first one. */
+const TIERS: { key: string; label: string; color: string; has: (days?: number) => boolean }[] = [
+  { key: 'now', label: '紧急 · <7 days', color: 'var(--signal-bad)', has: (d) => d != null && d < 7 },
+  {
+    key: 'month',
+    label: '临近 · <30 days',
+    color: 'var(--signal-warn)',
+    has: (d) => d != null && d >= 7 && d < 30,
+  },
+  {
+    key: 'quarter',
+    label: '本季 · <90 days',
+    color: 'var(--signal-info)',
+    has: (d) => d != null && d >= 30 && d < 90,
+  },
+  { key: 'safe', label: '安全 · ≥90 days', color: 'var(--signal-good)', has: (d) => d != null && d >= 90 },
+  { key: 'none', label: '无到期信息', color: 'var(--fg-2)', has: (d) => d == null },
+]
+
+function tierColor(days?: number): string {
+  return TIERS.find((t) => t.has(days))?.color ?? 'var(--fg-2)'
 }
 
-function regionToContinent(region?: string): { zh: string; en: string } {
-  if (!region) return { zh: '其他', en: 'OTHER' }
-  const head = region.slice(0, 2).toUpperCase()
-  return CONTINENT_MAP[head] || { zh: '其他', en: 'OTHER' }
-}
+const PALETTE = [
+  'var(--accent)',
+  'var(--signal-info)',
+  'var(--signal-good)',
+  'var(--signal-warn)',
+  'var(--accent-dim)',
+  'var(--signal-bad)',
+]
+const REST_COLOR = 'var(--fg-3)'
 
-function deriveStatus(online: boolean, daysLeft?: number): 'good' | 'warn' | 'bad' {
-  if (!online) return 'bad'
-  if (daysLeft != null && daysLeft <= 30 && daysLeft > 0) return 'warn'
-  return 'good'
-}
+const clip = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } as const
+
+const SUB_COLUMNS =
+  '8px minmax(0, 1.6fr) 56px 100px 90px 100px 90px 80px'
 
 export function BillingPage({
   nodes,
@@ -150,13 +139,20 @@ export function BillingPage({
     return list
   }, [nodes, records])
 
-  // ALL aggregations happen AFTER currency conversion, per-row.
-  // (Don't sum first then convert — would mix currencies.)
-  const monthlyOf = (row: BillingRow): number => {
-    if (row.parsed.free) return 0
-    if (displayCode === 'NATIVE') return row.parsed.monthly
-    return convert(row.parsed.monthly, row.fromCode, displayCode, rates)
-  }
+  // Everything is converted per row before it is summed or compared: amounts in
+  // different currencies can't be added. In 原始 mode single rows keep their own
+  // currency and the totals are USD equivalents.
+  const native = displayCode === 'NATIVE'
+  const statCode = native ? 'USD' : displayCode
+  const monthlyOf = (row: BillingRow): number =>
+    row.parsed.free ? 0 : convert(row.parsed.monthly, row.fromCode, statCode, rates)
+  const fmtTotal = (amount: number) => `${native ? '≈' : ''}${fmtMoney(amount, statCode)}`
+  const fmtRow = (row: BillingRow, months = 1): string =>
+    row.parsed.free
+      ? '免费'
+      : native
+        ? fmtMoney(row.parsed.monthly * months, row.fromCode)
+        : fmtMoney(monthlyOf(row) * months, statCode)
 
   // Stats
   const totalMonthly = useMemo(
@@ -166,19 +162,10 @@ export function BillingPage({
   )
   const totalAnnual = totalMonthly * 12
   const expiring30 = useMemo(
-    () => rows.filter((r) => r.parsed.daysLeft != null && r.parsed.daysLeft >= 0 && r.parsed.daysLeft <= 30),
+    () => rows.filter((r) => r.parsed.daysLeft != null && r.parsed.daysLeft >= 0 && r.parsed.daysLeft < 30),
     [rows],
   )
   const avgPerNode = rows.length > 0 ? totalMonthly / rows.length : 0
-  // Display code for stat cards: NATIVE = leave a generic placeholder
-  const statCode = displayCode === 'NATIVE' ? 'USD' : displayCode
-
-  // For NATIVE mode, formatter uses each row's own code; for converted, uses statCode
-  const fmtRow = (amount: number, row: BillingRow): string => {
-    if (displayCode === 'NATIVE') return fmtMoney(amount, row.fromCode)
-    return fmtMoney(amount, statCode)
-  }
-
   // Sorted by expiry
   const byExpiry = useMemo(() => {
     return [...rows].sort((a, b) => {
@@ -188,20 +175,34 @@ export function BillingPage({
     })
   }, [rows])
 
-  // Critical (≤30 days, still in future)
-  // Critical = subscriptions expiring within 7 days (true emergencies).
-  // The general "≤30 days" set is still surfaced separately as the
-  // EXPIRING · 30D HeroStat and as the warn-tier in Renewal Timeline.
-  const critical = useMemo(
-    () => rows.filter((r) => r.parsed.daysLeft != null && r.parsed.daysLeft >= 0 && r.parsed.daysLeft <= 7),
-    [rows],
-  )
+  const critical = byExpiry.filter((r) => TIERS[0].has(r.parsed.daysLeft))
+  const nextDue = byExpiry.find((r) => (r.parsed.daysLeft ?? -1) >= 0)?.parsed.daysLeft
 
   // Top spenders for cost breakdown donut + Top-5 list
   const byCost = useMemo(() => [...rows].sort((a, b) => monthlyOf(b) - monthlyOf(a)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rows, displayCode, rates],
   )
+
+  // The five largest, and the others as one slice, so every colour has a legend row.
+  const costSlices = useMemo(() => {
+    const paid = byCost.filter((r) => monthlyOf(r) > 0)
+    const top = paid.slice(0, 5).map((r, i) => ({
+      key: r.node.uuid,
+      name: r.node.name || r.node.uuid.slice(0, 8),
+      cost: monthlyOf(r),
+      text: fmtRow(r),
+      color: PALETTE[i],
+    }))
+    const rest = paid.slice(5)
+    if (rest.length === 0) return top
+    const cost = rest.reduce((n, r) => n + monthlyOf(r), 0)
+    return [
+      ...top,
+      { key: 'rest', name: `其他 ${rest.length} 台`, cost, text: fmtTotal(cost), color: REST_COLOR },
+    ]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [byCost, displayCode, rates])
 
   // Continent groupby
   const continentRows = useMemo(() => {
@@ -248,8 +249,8 @@ export function BillingPage({
   const subtitle =
     rows.length === 0
       ? `${nodes.length} PROBES · NO BILLING DATA`
-      : `${rows.length} SUBSCRIPTIONS · ${fmtMoney(totalMonthly, statCode)}/MO · NEXT ${
-          byExpiry[0]?.parsed.daysLeft != null ? byExpiry[0].parsed.daysLeft + 'D' : '—'
+      : `${rows.length} SUBSCRIPTIONS · ${fmtTotal(totalMonthly)}/MO · NEXT ${
+          nextDue != null ? `${nextDue}D` : '—'
         }`
 
   // Empty state — no priced nodes at all
@@ -264,7 +265,13 @@ export function BillingPage({
           minHeight: '100vh',
         }}
       >
-        <Sidebar active="billing" mobileOpen={drawer.open} onMobileClose={drawer.onClose} hubTargetUuid={hubTargetUuid} />
+        <Sidebar
+        active="billing"
+        mobileOpen={drawer.open}
+        onMobileClose={drawer.onClose}
+        hubTargetUuid={hubTargetUuid}
+        status={<SystemStatusFooter conn={conn} lastUpdate={lastUpdate} />}
+      />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           <Topbar
             title={siteName}
@@ -299,7 +306,7 @@ export function BillingPage({
               </div>
             </CardFrame>
           </main>
-          <Footer version="v2.1.2" config={config} />
+          <Footer config={config} />
         </div>
       </div>
     )
@@ -315,7 +322,13 @@ export function BillingPage({
         minHeight: '100vh',
       }}
     >
-      <Sidebar active="billing" mobileOpen={drawer.open} onMobileClose={drawer.onClose} hubTargetUuid={hubTargetUuid} />
+      <Sidebar
+        active="billing"
+        mobileOpen={drawer.open}
+        onMobileClose={drawer.onClose}
+        hubTargetUuid={hubTargetUuid}
+        status={<SystemStatusFooter conn={conn} lastUpdate={lastUpdate} />}
+      />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <Topbar
@@ -345,12 +358,13 @@ export function BillingPage({
               flexWrap: 'wrap',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 10px' }}>
               <Etch>DISPLAY · CURRENCY</Etch>
               <SerialPlate>FX · 01</SerialPlate>
-              <span style={{ fontSize: contentFs(10), color: 'var(--fg-3)', fontFamily: 'var(--font-mono)' }}>
+              <Etch color="var(--fg-3)">
                 {fallback ? '使用离线汇率表' : '汇率 · open.er-api.com'}
-              </span>
+                {native && ' · 合计折算为美元'}
+              </Etch>
             </div>
             <Segmented
               options={CURRENCY_OPTIONS}
@@ -365,13 +379,13 @@ export function BillingPage({
               {
                 label: 'MONTHLY COST',
                 code: 'B01',
-                value: displayCode === 'NATIVE' ? '混合' : fmtMoney(totalMonthly, statCode),
+                value: fmtTotal(totalMonthly),
                 unit: '/mo',
               },
               {
                 label: 'ANNUAL ESTIMATE',
                 code: 'B02',
-                value: displayCode === 'NATIVE' ? '混合' : fmtMoney(totalAnnual, statCode),
+                value: fmtTotal(totalAnnual),
                 unit: '/yr',
               },
               {
@@ -383,845 +397,410 @@ export function BillingPage({
               {
                 label: 'AVG / NODE',
                 code: 'B04',
-                value: displayCode === 'NATIVE' ? '混合' : fmtMoney(avgPerNode, statCode),
+                value: fmtTotal(avgPerNode),
                 unit: '/mo',
               },
             ]}
           />
 
-          {/* Renewal urgency rail */}
-          <div className="billing-2col-renewal" style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 16 }}>
-            <CardFrame title="Renewal Timeline" code="R · 01" action={<Etch>BY DAYS LEFT</Etch>}>
-              <RenewalTimelineBody byExpiry={byExpiry} monthlyOf={monthlyOf} fmtRow={fmtRow} />
+          <div
+            className="billing-2col-renewal"
+            style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.7fr) minmax(0, 1fr)', gap: 16 }}
+          >
+            <CardFrame title="Renewal Timeline" code="R · 01" inset action={<Etch>BY DAYS LEFT</Etch>}>
+              <RenewalTimeline byExpiry={byExpiry} fmtRow={fmtRow} />
             </CardFrame>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <CardFrame title="Critical · ≤7 days" code="R · 02">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {critical.length === 0 && (
-                    <div style={{ padding: '14px 4px' }}>
-                      <Etch>NO IMMEDIATE RENEWALS</Etch>
-                    </div>
-                  )}
-                  {critical.map((r) => (
-                    <div
-                      key={r.node.uuid}
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: '20px 1fr 60px',
-                        alignItems: 'center',
-                        gap: 10,
-                        padding: '8px 10px',
-                        background: 'var(--bg-1)',
-                        border: '1px solid color-mix(in oklab, var(--signal-bad) 25%, var(--edge-engrave))',
-                        borderRadius: 4,
-                      }}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+              <CardFrame
+                title="Critical · <7 days"
+                code="R · 02"
+                inset
+                action={
+                  <StatusBadge
+                    status={critical.length ? 'bad' : 'good'}
+                    label={critical.length ? `${critical.length} DUE` : 'CLEAR'}
+                  />
+                }
+              >
+                {critical.length === 0 && <EmptyNote height={64}>NO IMMEDIATE RENEWALS</EmptyNote>}
+                {critical.map((r) => (
+                  <a
+                    key={r.node.uuid}
+                    href={hashFor({ name: 'nodes', uuid: r.node.uuid })}
+                    className="panel-row clickable"
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '14px minmax(0, 1fr) auto',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: '8px 14px',
+                      color: 'inherit',
+                      textDecoration: 'none',
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', color: 'var(--signal-bad)' }}>{Icon.alert}</span>
+                    <span style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                      <span style={{ fontSize: contentFs(12), color: 'var(--fg-0)', ...clip }}>
+                        {r.node.name || r.node.uuid.slice(0, 8)}
+                      </span>
+                      <span className="mono tnum" style={{ fontSize: contentFs(10), color: 'var(--fg-2)' }}>
+                        {r.node.region || '—'} · {formatDate(r.node.expired_at)}
+                      </span>
+                    </span>
+                    <span
+                      className="mono tnum"
+                      style={{ fontSize: contentFs(13), fontWeight: 500, color: 'var(--signal-bad)' }}
                     >
-                      <span
+                      {daysText(r.parsed.daysLeft)}
+                    </span>
+                  </a>
+                ))}
+              </CardFrame>
+
+              <CardFrame title="Cost Breakdown" code="R · 03" style={{ flex: 1 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexWrap: 'wrap',
+                    gap: '14px 20px',
+                    height: '100%',
+                  }}
+                >
+                  <DialDonut
+                    size={150}
+                    slices={costSlices.map((c) => ({
+                      key: c.key,
+                      color: c.color,
+                      ratio: totalMonthly > 0 ? c.cost / totalMonthly : 0,
+                    }))}
+                  >
+                    <Numeric value={fmtTotal(totalMonthly)} size={20} />
+                    <Etch size={8}>MONTHLY</Etch>
+                  </DialDonut>
+                  <div style={{ flex: '1 1 180px', minWidth: 0 }}>
+                    {costSlices.map((c) => (
+                      <div
+                        key={c.key}
+                        className="panel-row mono tnum"
                         style={{
-                          color: 'var(--signal-bad)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
+                          display: 'grid',
+                          gridTemplateColumns: '7px minmax(0, 1fr) auto 32px',
+                          alignItems: 'baseline',
+                          gap: 8,
+                          padding: '5px 0',
+                          fontSize: contentFs(11),
                         }}
                       >
-                        {Icon.alert}
-                      </span>
-                      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                        <span style={{ width: 7, height: 7, borderRadius: 1, background: c.color }} />
+                        <span title={c.name} style={{ color: 'var(--fg-1)', ...clip }}>
+                          {c.name}
+                        </span>
+                        <span style={{ color: 'var(--fg-0)' }}>{c.text}</span>
+                        <span style={{ textAlign: 'right', fontSize: contentFs(9.5), color: 'var(--fg-3)' }}>
+                          {totalMonthly > 0 ? ((c.cost / totalMonthly) * 100).toFixed(0) : 0}%
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </CardFrame>
+            </div>
+          </div>
+
+          <CardFrame title="Subscriptions · Detailed" code="B · 11" inset>
+            <div style={{ overflowX: 'auto' }}>
+              <div style={{ minWidth: 860 }}>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: SUB_COLUMNS,
+                    gap: 14,
+                    padding: '7px 14px',
+                    background: 'var(--bg-1)',
+                    borderBottom: '1px solid var(--edge-engrave)',
+                  }}
+                >
+                  <span />
+                  <Etch>HOST</Etch>
+                  <Etch>REGION</Etch>
+                  <Etch style={{ textAlign: 'right' }}>BILLED</Etch>
+                  <Etch style={{ textAlign: 'right' }}>PER MONTH</Etch>
+                  <Etch style={{ textAlign: 'right' }}>PER YEAR</Etch>
+                  <Etch style={{ textAlign: 'right' }}>EXPIRES</Etch>
+                  <Etch style={{ textAlign: 'right' }}>LEFT</Etch>
+                </div>
+                {byExpiry.map((r) => {
+                  const days = r.parsed.daysLeft
+                  const soon = days != null && days < 30
+                  const cont = regionToContinent(r.node.region)
+                  return (
+                    <a
+                      key={r.node.uuid}
+                      href={hashFor({ name: 'nodes', uuid: r.node.uuid })}
+                      className="panel-row clickable mono tnum"
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: SUB_COLUMNS,
+                        gap: 14,
+                        alignItems: 'center',
+                        minHeight: 44,
+                        padding: '0 14px',
+                        fontSize: contentFs(11.5),
+                        textAlign: 'right',
+                        textDecoration: 'none',
+                        color: 'var(--fg-1)',
+                        // Rows that need attention carry their tier's colour on the edge.
+                        boxShadow: soon ? `inset 2px 0 0 ${tierColor(days)}` : undefined,
+                      }}
+                    >
+                      <StatusDot status={nodeStatus(r.record)} size={6} />
+                      <span
+                        style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, textAlign: 'left' }}
+                      >
                         <span
                           style={{
+                            fontFamily: 'var(--font-sans)',
                             fontSize: contentFs(12),
                             fontWeight: 500,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
+                            color: 'var(--fg-0)',
+                            ...clip,
                           }}
                         >
                           {r.node.name || r.node.uuid.slice(0, 8)}
                         </span>
-                        <span
-                          style={{
-                            fontFamily: 'var(--font-mono)',
-                            fontSize: contentFs(9),
-                            color: 'var(--fg-3)',
-                            letterSpacing: '0.06em',
-                          }}
-                        >
-                          {r.node.region || '—'} · 到期 {fmtExpiry(r.node.expired_at)}
+                        <span style={{ fontSize: contentFs(9.5), color: 'var(--fg-3)', ...clip }}>
+                          {r.node.provider || r.node.group || cont.zh}
                         </span>
-                      </div>
-                      <span
-                        className="mono"
-                        style={{
-                          color: 'var(--signal-bad)',
-                          fontWeight: 600,
-                          textAlign: 'right',
-                          fontFamily: 'var(--font-mono)',
-                          fontVariantNumeric: 'tabular-nums',
-                        }}
-                      >
-                        {r.parsed.daysLeft}d
                       </span>
-                    </div>
-                  ))}
-                </div>
-              </CardFrame>
-
-              <CardFrame title="Cost Breakdown" code="R · 03">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-                  <CostDonut rows={byCost} monthlyOf={monthlyOf} totalMonthly={totalMonthly} statCode={statCode} displayCode={displayCode} />
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-                    {byCost.slice(0, 5).map((r, i) => {
-                      const m = monthlyOf(r)
-                      const pct = totalMonthly > 0 ? (m / totalMonthly) * 100 : 0
-                      const palette = [
-                        'var(--accent)',
-                        'var(--signal-info)',
-                        'var(--signal-good)',
-                        'var(--signal-warn)',
-                        'var(--accent-dim)',
-                      ]
-                      return (
-                        <div
-                          key={r.node.uuid}
-                          style={{
-                            display: 'grid',
-                            gridTemplateColumns: '8px 1fr 60px 36px',
-                            alignItems: 'center',
-                            gap: 6,
-                            fontSize: contentFs(11),
-                          }}
-                        >
-                          <span style={{ width: 8, height: 8, background: palette[i] }} />
-                          <span
-                            style={{
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              color: 'var(--fg-1)',
-                            }}
-                          >
-                            {r.node.name || r.node.uuid.slice(0, 8)}
-                          </span>
-                          <span
-                            style={{
-                              color: 'var(--fg-0)',
-                              textAlign: 'right',
-                              fontFamily: 'var(--font-mono)',
-                              fontVariantNumeric: 'tabular-nums',
-                            }}
-                          >
-                            {fmtRow(m, r)}
-                          </span>
-                          <span
-                            style={{
-                              color: 'var(--fg-3)',
-                              textAlign: 'right',
-                              fontSize: contentFs(10),
-                              fontFamily: 'var(--font-mono)',
-                              fontVariantNumeric: 'tabular-nums',
-                            }}
-                          >
-                            {pct.toFixed(0)}%
-                          </span>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              </CardFrame>
-            </div>
-          </div>
-
-          {/* Detailed table */}
-          <CardFrame title="Subscriptions · Detailed" code="B · 11" inset>
-            <div style={{ overflow: 'auto' }}>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '20px 1.5fr 90px 110px 110px 110px 100px 90px',
-                  padding: '10px 16px',
-                  background: 'var(--bg-1)',
-                  borderBottom: '1px solid var(--edge-mid)',
-                  gap: 12,
-                  alignItems: 'center',
-                  minWidth: 870,
-                }}
-              >
-                <span></span>
-                <Etch>HOST</Etch>
-                <Etch>REGION</Etch>
-                <Etch>PROVIDER</Etch>
-                <Etch style={{ textAlign: 'right' }}>PRICE/MO</Etch>
-                <Etch style={{ textAlign: 'right' }}>YEARLY</Etch>
-                <Etch style={{ textAlign: 'center' }}>EXPIRES</Etch>
-                <Etch style={{ textAlign: 'right' }}>DAYS LEFT</Etch>
-              </div>
-              {byExpiry.map((r) => {
-                const dl = r.parsed.daysLeft
-                const urgent = dl != null && dl <= 30 && dl >= 0
-                const past = dl != null && dl < 0
-                const m = monthlyOf(r)
-                const cont = regionToContinent(r.node.region)
-                return (
-                  <a
-                    key={r.node.uuid}
-                    href={hashFor({ name: 'nodes', uuid: r.node.uuid })}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '20px 1.5fr 90px 110px 110px 110px 100px 90px',
-                      padding: '10px 16px',
-                      borderBottom: '1px solid var(--edge-engrave)',
-                      gap: 12,
-                      alignItems: 'center',
-                      fontSize: contentFs(11),
-                      background: urgent || past
-                        ? 'color-mix(in oklab, var(--signal-bad) 4%, transparent)'
-                        : 'transparent',
-                      textDecoration: 'none',
-                      color: 'inherit',
-                      minWidth: 870,
-                    }}
-                  >
-                    <StatusDot status={r.online ? 'good' : 'bad'} size={6} />
-                    <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                      <span
-                        style={{
-                          fontSize: contentFs(12),
-                          color: 'var(--fg-0)',
-                          fontWeight: 500,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {r.node.name || r.node.uuid.slice(0, 8)}
+                      <span style={{ textAlign: 'left' }}>
+                        <SerialPlate>{r.node.region || '—'}</SerialPlate>
                       </span>
-                      <span
-                        style={{
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: contentFs(9),
-                          color: 'var(--fg-3)',
-                          letterSpacing: '0.06em',
-                        }}
-                      >
-                        {cont.zh} · {cont.en}
+                      <span style={{ color: 'var(--fg-2)' }}>{r.parsed.display}</span>
+                      <span style={{ color: 'var(--fg-0)', fontWeight: 500 }}>{fmtRow(r)}</span>
+                      <span style={{ color: 'var(--fg-2)' }}>{r.parsed.free ? '—' : fmtRow(r, 12)}</span>
+                      <span>{formatDate(r.node.expired_at)}</span>
+                      <span style={{ color: soon ? tierColor(days) : 'var(--fg-1)', fontWeight: soon ? 600 : 400 }}>
+                        {daysText(days)}
                       </span>
-                    </div>
-                    <SerialPlate>{r.node.region || '—'}</SerialPlate>
-                    <span
-                      style={{
-                        fontSize: contentFs(11),
-                        color: r.node.provider ? 'var(--fg-1)' : 'var(--fg-3)',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {r.node.provider || '—'}
-                    </span>
-                    <span
-                      style={{
-                        color: 'var(--fg-0)',
-                        textAlign: 'right',
-                        fontWeight: 500,
-                        fontFamily: 'var(--font-mono)',
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {r.parsed.free ? '免费' : fmtRow(m, r)}
-                    </span>
-                    <span
-                      style={{
-                        color: 'var(--fg-2)',
-                        textAlign: 'right',
-                        fontFamily: 'var(--font-mono)',
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {r.parsed.free ? '—' : fmtRow(m * 12, r)}
-                    </span>
-                    <span
-                      style={{
-                        color: 'var(--fg-1)',
-                        textAlign: 'center',
-                        letterSpacing: '0.04em',
-                        fontFamily: 'var(--font-mono)',
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {fmtExpiry(r.node.expired_at)}
-                    </span>
-                    <span
-                      style={{
-                        color: past
-                          ? 'var(--signal-bad)'
-                          : urgent
-                            ? 'var(--signal-bad)'
-                            : dl != null && dl <= 90
-                              ? 'var(--signal-warn)'
-                              : 'var(--fg-1)',
-                        textAlign: 'right',
-                        fontWeight: urgent || past ? 600 : 400,
-                        fontFamily: 'var(--font-mono)',
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {dl == null ? '—' : `${dl}d`}
-                    </span>
-                  </a>
-                )
-              })}
-              {/* Total row */}
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '20px 1.5fr 90px 110px 110px 110px 100px 90px',
-                  padding: '14px 16px',
-                  background: 'var(--bg-1)',
-                  borderTop: '1px solid var(--edge-mid)',
-                  gap: 12,
-                  alignItems: 'baseline',
-                  minWidth: 870,
-                }}
-              >
-                <span></span>
-                <span
-                  style={{ fontSize: contentFs(13), fontWeight: 600, gridColumn: 'span 3' }}
+                    </a>
+                  )
+                })}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: SUB_COLUMNS,
+                    gap: 14,
+                    alignItems: 'center',
+                    minHeight: 46,
+                    padding: '0 14px',
+                    background: 'var(--bg-1)',
+                    borderTop: '1px solid var(--edge-mid)',
+                    textAlign: 'right',
+                  }}
                 >
-                  TOTAL · {rows.length} subscriptions
-                </span>
-                <span style={{ textAlign: 'right' }}>
-                  <Numeric
-                    value={displayCode === 'NATIVE' ? '混合' : fmtMoney(totalMonthly, statCode)}
-                    unit="/mo"
-                    size={15}
-                  />
-                </span>
-                <span style={{ textAlign: 'right' }}>
-                  <Numeric
-                    value={displayCode === 'NATIVE' ? '混合' : fmtMoney(totalAnnual, statCode)}
-                    unit="/yr"
-                    size={15}
-                    color="var(--accent-bright)"
-                  />
-                </span>
-                <span></span>
-                <span></span>
+                  <span />
+                  <span style={{ gridColumn: 'span 3', textAlign: 'left' }}>
+                    <Etch>TOTAL · {rows.length} SUBSCRIPTIONS</Etch>
+                  </span>
+                  <span>
+                    <Numeric value={fmtTotal(totalMonthly)} size={14} />
+                  </span>
+                  <span>
+                    <Numeric value={fmtTotal(totalAnnual)} size={14} color="var(--accent-bright)" />
+                  </span>
+                </div>
               </div>
             </div>
           </CardFrame>
 
-          {/* Bottom row: 12-month committed-cost trend + continent spend */}
-          <div className="billing-2col-trend" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+          <div
+            className="billing-2col-trend"
+            style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16 }}
+          >
             <CardFrame title="Cost Trend · 12M" code="T · 04" action={<Etch>COMMITTED</Etch>}>
-              <BarChart
-                data={costTrend.map((p) => p.total)}
-                labels={costTrend.map((p) => p.label)}
-                height={120}
-                color="var(--accent)"
-              />
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'baseline',
-                  marginTop: 10,
-                  paddingTop: 10,
-                  borderTop: '1px solid var(--edge-engrave)',
-                }}
-              >
-                <div>
-                  <Etch>12M AVG</Etch>
-                  <div>
-                    <Numeric
-                      value={displayCode === 'NATIVE' ? '混合' : fmtMoney(trendAvg, statCode)}
-                      unit="/mo"
-                      size={13}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <Etch>PEAK</Etch>
-                  <div>
-                    <Numeric
-                      value={displayCode === 'NATIVE' ? '混合' : fmtMoney(trendPeak, statCode)}
-                      unit="/mo"
-                      size={13}
-                    />
-                  </div>
-                </div>
-                <div>
-                  <Etch>CURRENT</Etch>
-                  <div>
-                    <Numeric
-                      value={displayCode === 'NATIVE' ? '混合' : fmtMoney(totalMonthly, statCode)}
-                      unit="/mo"
-                      size={13}
-                      color="var(--accent-bright)"
-                    />
-                  </div>
-                </div>
-              </div>
-              <div
-                style={{
-                  marginTop: 8,
-                  fontSize: contentFs(9),
-                  color: 'var(--fg-3)',
-                  fontFamily: 'var(--font-mono)',
-                  letterSpacing: '0.06em',
-                }}
-              >
-                ※ 由当前订阅状态倒推,反映承诺成本 · 非真实账单
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <ColumnChart
+                  data={costTrend.map((p) => p.total)}
+                  labels={costTrend.map((p) => p.label)}
+                  current={costTrend.length - 1}
+                  height={170}
+                  formatY={(v) => fmtMoney(trendPeak < 20 ? Math.round(v * 10) / 10 : Math.round(v), statCode)}
+                  formatValue={(v) => `${fmtTotal(v)}/mo`}
+                />
+                <ReadoutGrid
+                  columns={3}
+                  items={[
+                    { label: '12M AVG', value: fmtTotal(trendAvg) },
+                    { label: 'PEAK', value: fmtTotal(trendPeak) },
+                    { label: 'CURRENT', value: fmtTotal(totalMonthly), color: 'var(--accent-bright)' },
+                  ]}
+                />
+                <Etch size={8.5} color="var(--fg-3)">
+                  ※ 由当前订阅状态倒推，反映承诺成本，非真实账单
+                </Etch>
               </div>
             </CardFrame>
 
-            <CardFrame title="By Continent · Spend" code="T · 05">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {continentRows.map((cr, i) => {
-                  const pct = totalMonthly > 0 ? (cr.cost / totalMonthly) * 100 : 0
-                  const palette = [
-                    'var(--accent)',
-                    'var(--signal-info)',
-                    'var(--signal-good)',
-                    'var(--signal-warn)',
-                    'var(--accent-dim)',
-                    'var(--signal-bad)',
-                  ]
-                  const color = palette[i % palette.length]
-                  return (
-                    <div key={cr.en} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'baseline',
-                          justifyContent: 'space-between',
-                        }}
-                      >
-                        <span style={{ fontSize: contentFs(12), color: 'var(--fg-1)' }}>
-                          {cr.zh} · {cr.en}{' '}
-                          <span
-                            style={{
-                              color: 'var(--fg-3)',
-                              fontFamily: 'var(--font-mono)',
-                              fontSize: contentFs(10),
-                            }}
-                          >
-                            ×{cr.count}
-                          </span>
-                        </span>
-                        <span style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                          <Numeric
-                            value={displayCode === 'NATIVE' ? '混合' : fmtMoney(cr.cost, statCode)}
-                            size={13}
-                          />
-                          <Etch>{pct.toFixed(1)}%</Etch>
-                        </span>
-                      </div>
-                      <div
-                        style={{
-                          height: 4,
-                          background: 'var(--bg-inset)',
-                          border: '1px solid var(--edge-engrave)',
-                          borderRadius: 1,
-                          overflow: 'hidden',
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: `${pct}%`,
-                            height: '100%',
-                            background: color,
-                            boxShadow: `0 0 4px ${color}`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
+            <CardFrame
+              title="By Continent · Spend"
+              code="T · 05"
+              inset
+              action={<Etch>{continentRows.length} REGIONS</Etch>}
+            >
+              {continentRows.map((cr, i) => {
+                const pct = totalMonthly > 0 ? (cr.cost / totalMonthly) * 100 : 0
+                return (
+                  <GaugeRow
+                    key={cr.en}
+                    label={`${cr.zh} · ${cr.en}`}
+                    detail={`${cr.count} 台 · ${pct.toFixed(1)}%`}
+                    value={fmtTotal(cr.cost)}
+                    pct={pct}
+                    blocks={60}
+                    color={PALETTE[i % PALETTE.length]}
+                  />
+                )
+              })}
             </CardFrame>
           </div>
         </main>
 
-        <Footer version="v2.1.2" config={config} />
+        <Footer config={config} />
       </div>
     </div>
   )
 }
 
-interface DonutProps {
-  rows: BillingRow[]
-  monthlyOf: (r: BillingRow) => number
-  totalMonthly: number
-  statCode: string
-  displayCode: DisplayCode
+function daysText(days?: number): string {
+  if (days == null) return '—'
+  return days < 0 ? `逾期 ${-days}d` : `${days}d`
 }
 
-/** SVG segmented donut — slice per row, sized by share of monthlyTotal. */
-function CostDonut({ rows, monthlyOf, totalMonthly, statCode, displayCode }: DonutProps) {
-  const size = 120
-  const r = (size - 14) / 2
-  const c = 2 * Math.PI * r
-  const palette = [
-    'var(--accent)',
-    'var(--signal-info)',
-    'var(--signal-good)',
-    'var(--signal-warn)',
-    'var(--accent-dim)',
-    'var(--signal-bad)',
-    'var(--accent-bright)',
-    'var(--fg-2)',
-  ]
-  let acc = 0
-  const slices = rows
-    .filter((row) => monthlyOf(row) > 0)
-    .map((row, i) => {
-      const len = totalMonthly > 0 ? (monthlyOf(row) / totalMonthly) * c : 0
-      const offset = -acc
-      acc += len
-      return { len, offset, color: palette[i % palette.length], key: row.node.uuid }
-    })
-  return (
-    <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
-      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
-        <circle cx={size / 2} cy={size / 2} r={r} stroke="var(--bg-inset)" strokeWidth="10" fill="none" />
-        {slices.map((s) => (
-          <circle
-            key={s.key}
-            cx={size / 2}
-            cy={size / 2}
-            r={r}
-            stroke={s.color}
-            strokeWidth="10"
-            fill="none"
-            strokeDasharray={`${Math.max(0, s.len - 1.5)} ${c}`}
-            strokeDashoffset={s.offset}
-          />
-        ))}
-      </svg>
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexDirection: 'column',
-        }}
-      >
-        <Numeric
-          value={displayCode === 'NATIVE' ? '混合' : fmtMoney(totalMonthly, statCode)}
-          size={size * 0.16}
-        />
-        <Etch size={8}>MONTHLY</Etch>
-      </div>
-    </div>
-  )
-}
+const RULER_WEEKS = 52
 
-interface RenewalRowProps {
-  row: BillingRow
-  monthly: number
-  fmtRow: (amount: number, row: BillingRow) => string
-}
-
-/** One row inside Renewal Timeline. Color reflects urgency tier. */
-function RenewalRow({ row, monthly, fmtRow }: RenewalRowProps) {
-  const dl = row.parsed.daysLeft
-  const urgent = dl != null && dl <= 30 && dl >= 0
-  const warn = dl != null && dl > 30 && dl <= 90
-  const past = dl != null && dl < 0
-  const c = past
-    ? 'var(--signal-bad)'
-    : urgent
-      ? 'var(--signal-bad)'
-      : warn
-        ? 'var(--signal-warn)'
-        : 'var(--signal-good)'
-  const pct = dl == null ? 100 : Math.max(0, Math.min(100, (dl / 365) * 100))
-
-  return (
-    <a
-      href={hashFor({ name: 'nodes', uuid: row.node.uuid })}
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '1fr 70px 1fr 56px 90px',
-        alignItems: 'center',
-        gap: 10,
-        fontSize: contentFs(11),
-        color: 'inherit',
-        textDecoration: 'none',
-        padding: '2px 0',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-        <StatusDot status={row.online ? 'good' : 'bad'} size={5} />
-        <span
-          style={{
-            color: 'var(--fg-0)',
-            fontWeight: 500,
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {row.node.name || row.node.uuid.slice(0, 8)}
-        </span>
-      </div>
-      <SerialPlate>{row.node.region || '—'}</SerialPlate>
-      <div
-        style={{
-          position: 'relative',
-          height: 6,
-          background: 'var(--bg-inset)',
-          border: '1px solid var(--edge-engrave)',
-          borderRadius: 2,
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            position: 'absolute',
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: `${pct}%`,
-            background: c,
-            boxShadow: `0 0 4px ${c}`,
-          }}
-        />
-        {[1, 3, 6, 9].map((mo) => (
-          <div
-            key={mo}
-            style={{
-              position: 'absolute',
-              left: `${((mo * 30) / 365) * 100}%`,
-              top: 0,
-              bottom: 0,
-              width: 1,
-              background: 'var(--edge-bright)',
-              opacity: 0.5,
-            }}
-          />
-        ))}
-      </div>
-      <span
-        style={{
-          color: c,
-          textAlign: 'right',
-          fontWeight: 600,
-          fontFamily: 'var(--font-mono)',
-          fontVariantNumeric: 'tabular-nums',
-        }}
-      >
-        {dl == null ? '—' : `${dl}d`}
-      </span>
-      <span
-        style={{
-          color: 'var(--fg-1)',
-          textAlign: 'right',
-          fontFamily: 'var(--font-mono)',
-          fontVariantNumeric: 'tabular-nums',
-          fontSize: contentFs(11),
-        }}
-      >
-        {fmtRow(monthly, row)}/mo
-      </span>
-    </a>
-  )
-}
-
-interface SectionHeaderProps {
-  label: string
-  count: number
-  tone: 'bad' | 'warn' | 'good'
-  open: boolean
-  onToggle: () => void
-}
-
-/** Collapsible section header for the Renewal Timeline urgency groups. */
-function SectionHeader({ label, count, tone, open, onToggle }: SectionHeaderProps) {
-  const color =
-    tone === 'bad'
-      ? 'var(--signal-bad)'
-      : tone === 'warn'
-        ? 'var(--signal-warn)'
-        : 'var(--signal-good)'
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        width: '100%',
-        padding: '6px 0 6px 0',
-        background: 'transparent',
-        border: 'none',
-        borderTop: '1px solid var(--edge-engrave)',
-        cursor: 'pointer',
-        color: 'var(--fg-2)',
-        fontFamily: 'var(--font-mono)',
-        fontSize: contentFs(9),
-        letterSpacing: '0.14em',
-        textTransform: 'uppercase',
-        textAlign: 'left',
-      }}
-    >
-      <span
-        style={{
-          display: 'inline-block',
-          width: 0,
-          height: 0,
-          borderLeft: '4px solid transparent',
-          borderRight: '4px solid transparent',
-          borderTop: `4px solid ${color}`,
-          transform: open ? 'rotate(0deg)' : 'rotate(-90deg)',
-          transition: 'transform 120ms',
-        }}
-      />
-      <span style={{ color }}>{label}</span>
-      <span style={{ color: 'var(--fg-3)' }}>· {count}</span>
-    </button>
-  )
-}
-
-interface TimelineBodyProps {
-  byExpiry: BillingRow[]
-  monthlyOf: (r: BillingRow) => number
-  fmtRow: (amount: number, row: BillingRow) => string
+/** Weeks until expiry, one block a week. */
+function weekCells(days: number | undefined): (string | null)[] {
+  const lit = days == null ? 0 : Math.min(RULER_WEEKS, Math.max(1, Math.ceil(days / 7)))
+  return Array.from({ length: RULER_WEEKS }, (_, i) => (i < lit ? tierColor(days) : null))
 }
 
 /**
- * Renewal Timeline body — splits rows by urgency tier and lets the user
- * collapse the long-tail "safe" group. Past-due (negative days) folds
- * into the urgent tier so it gets visual weight.
+ * Renewal Timeline — one row per subscription under a ruler of twelve months,
+ * grouped by urgency. Long quiet groups start folded.
  */
-function RenewalTimelineBody({ byExpiry, monthlyOf, fmtRow }: TimelineBodyProps) {
-  const urgent: BillingRow[] = []
-  const warn: BillingRow[] = []
-  const safe: BillingRow[] = []
-  const noExpiry: BillingRow[] = []
-
-  for (const r of byExpiry) {
-    const dl = r.parsed.daysLeft
-    if (dl == null) noExpiry.push(r)
-    else if (dl <= 30) urgent.push(r) // includes past-due (dl < 0)
-    else if (dl <= 90) warn.push(r)
-    else safe.push(r)
-  }
-
-  // Default-collapse the safe group when it has more than 4 rows; otherwise expand.
-  const [safeOpen, setSafeOpen] = useState(safe.length <= 4)
-  const [noExpiryOpen, setNoExpiryOpen] = useState(noExpiry.length <= 4)
+function RenewalTimeline({
+  byExpiry,
+  fmtRow,
+}: {
+  byExpiry: BillingRow[]
+  fmtRow: (row: BillingRow) => string
+}) {
+  const isMobile = useIsMobile()
+  const [folded, setFolded] = useState<Record<string, boolean>>({})
+  // The ruler and the rows share these columns, so the marks sit over the bars.
+  const columns = isMobile
+    ? 'minmax(0, 1fr) minmax(0, 1.1fr) 52px'
+    : 'minmax(0, 1fr) 44px minmax(0, 2fr) 60px 84px'
+  const cell = {
+    display: 'grid',
+    gridTemplateColumns: columns,
+    alignItems: 'center',
+    gap: 12,
+    padding: '0 14px',
+  } as const
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      {/* Urgent — always shown */}
-      {urgent.length > 0 &&
-        urgent.map((r) => (
-          <RenewalRow
-            key={r.node.uuid}
-            row={r}
-            monthly={monthlyOf(r)}
-            fmtRow={fmtRow}
-          />
-        ))}
-
-      {/* Warn group — header + always expanded (usually short) */}
-      {warn.length > 0 && (
-        <>
-          <SectionHeader
-            label="临近 · ≤90 days"
-            count={warn.length}
-            tone="warn"
-            open
-            onToggle={() => {}}
-          />
-          {warn.map((r) => (
-            <RenewalRow
-              key={r.node.uuid}
-              row={r}
-              monthly={monthlyOf(r)}
-              fmtRow={fmtRow}
-            />
+    <>
+      <div style={{ ...cell, minHeight: 28, borderBottom: '1px solid var(--edge-engrave)' }}>
+        <Etch>HOST</Etch>
+        {!isMobile && <span />}
+        <span style={{ display: 'flex', justifyContent: 'space-between' }}>
+          {['0', '3m', '6m', '9m', '12m'].map((m) => (
+            <Etch key={m} size={8.5} color="var(--fg-3)" style={{ textTransform: 'none' }}>
+              {m}
+            </Etch>
           ))}
-        </>
-      )}
-
-      {/* Safe group — collapsible */}
-      {safe.length > 0 && (
-        <>
-          <SectionHeader
-            label="安全 · >90 days"
-            count={safe.length}
-            tone="good"
-            open={safeOpen}
-            onToggle={() => setSafeOpen((v) => !v)}
-          />
-          {safeOpen &&
-            safe.map((r) => (
-              <RenewalRow
-                key={r.node.uuid}
-                row={r}
-                monthly={monthlyOf(r)}
-                fmtRow={fmtRow}
-              />
-            ))}
-        </>
-      )}
-
-      {/* No-expiry group — collapsible */}
-      {noExpiry.length > 0 && (
-        <>
-          <SectionHeader
-            label="无到期信息"
-            count={noExpiry.length}
-            tone="good"
-            open={noExpiryOpen}
-            onToggle={() => setNoExpiryOpen((v) => !v)}
-          />
-          {noExpiryOpen &&
-            noExpiry.map((r) => (
-              <RenewalRow
-                key={r.node.uuid}
-                row={r}
-                monthly={monthlyOf(r)}
-                fmtRow={fmtRow}
-              />
-            ))}
-        </>
-      )}
-
-      {/* Month ruler — always at the bottom */}
-      <div
-        style={{
-          marginTop: 4,
-          paddingTop: 8,
-          borderTop: '1px solid var(--edge-engrave)',
-          display: 'grid',
-          gridTemplateColumns: 'repeat(13, 1fr)',
-          fontSize: contentFs(9),
-          fontFamily: 'var(--font-mono)',
-          color: 'var(--fg-3)',
-          letterSpacing: '0.1em',
-        }}
-      >
-        {['0', '1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '10m', '11m', '12m'].map(
-          (l, i) => (
-            <span
-              key={i}
+        </span>
+        <Etch style={{ textAlign: 'right' }}>LEFT</Etch>
+        {!isMobile && <Etch style={{ textAlign: 'right' }}>PER MONTH</Etch>}
+      </div>
+      {TIERS.map((tier) => {
+        const list = byExpiry.filter((r) => tier.has(r.parsed.daysLeft))
+        if (list.length === 0) return null
+        const quiet = tier.key === 'safe' || tier.key === 'none'
+        const closed = folded[tier.key] ?? (quiet && list.length > 8)
+        return (
+          <div key={tier.key} className="panel-row">
+            <button
+              type="button"
+              aria-expanded={!closed}
+              onClick={() => setFolded((f) => ({ ...f, [tier.key]: !closed }))}
               style={{
-                textAlign: i === 0 ? 'left' : i === 12 ? 'right' : 'center',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                width: '100%',
+                minHeight: 26,
+                padding: '0 14px',
+                background: 'var(--bg-1)',
+                border: 'none',
+                borderBottom: closed ? 'none' : '1px solid var(--edge-engrave)',
+                cursor: 'pointer',
+                color: tier.color,
               }}
             >
-              {l}
-            </span>
-          ),
-        )}
-      </div>
-    </div>
+              <span
+                style={{
+                  display: 'inline-flex',
+                  transform: closed ? 'rotate(-90deg)' : 'none',
+                  transition: 'transform 120ms',
+                }}
+              >
+                {Icon.chevron}
+              </span>
+              <Etch color={tier.color}>{tier.label}</Etch>
+              <Etch color="var(--fg-3)">· {list.length}</Etch>
+            </button>
+            {!closed &&
+              list.map((row) => (
+                <a
+                  key={row.node.uuid}
+                  href={hashFor({ name: 'nodes', uuid: row.node.uuid })}
+                  className="panel-row clickable mono tnum"
+                  style={{
+                    ...cell,
+                    minHeight: 30,
+                    fontSize: contentFs(11.5),
+                    textAlign: 'right',
+                    textDecoration: 'none',
+                    color: 'var(--fg-1)',
+                  }}
+                >
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <StatusDot status={nodeStatus(row.record)} size={5} />
+                    <span
+                      title={row.node.name}
+                      style={{ fontFamily: 'var(--font-sans)', fontWeight: 500, color: 'var(--fg-0)', ...clip }}
+                    >
+                      {row.node.name || row.node.uuid.slice(0, 8)}
+                    </span>
+                  </span>
+                  {!isMobile && (
+                    <span style={{ textAlign: 'left' }}>
+                      <SerialPlate>{row.node.region || '—'}</SerialPlate>
+                    </span>
+                  )}
+                  <BlockMeter cells={weekCells(row.parsed.daysLeft)} gap={1} />
+                  <span style={{ color: tier.color, fontWeight: 500 }}>{daysText(row.parsed.daysLeft)}</span>
+                  {!isMobile && <span>{fmtRow(row)}</span>}
+                </a>
+              ))}
+          </div>
+        )
+      })}
+    </>
   )
 }

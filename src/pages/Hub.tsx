@@ -18,13 +18,19 @@ import { Topbar } from '@/components/panels/Topbar'
 import { CardFrame } from '@/components/panels/CardFrame'
 import { Footer } from '@/components/panels/Footer'
 import { NodeSwitcher } from '@/components/panels/NodeSwitcher'
-import { AlertsList, type AlertItem } from '@/components/panels/AlertsList'
+import { type AlertItem } from '@/components/panels/AlertsList'
+import { EmptyNote, GaugeRow, RailReading, ReadingRow } from '@/components/panels/PanelRows'
+import { SpecStrip, type Spec } from '@/components/panels/SpecStrip'
+import { BlockMeter } from '@/components/atoms/BlockMeter'
+import { Icon } from '@/components/atoms/icons'
+import { ReadoutGrid } from '@/components/atoms/ReadoutGrid'
 import { Etch } from '@/components/atoms/Etch'
 import { SerialPlate } from '@/components/atoms/SerialPlate'
 import { Segmented } from '@/components/atoms/Segmented'
 import { StatusDot } from '@/components/atoms/StatusDot'
 import { StatusBadge } from '@/components/atoms/StatusBadge'
 import { AreaChart } from '@/components/charts/AreaChart'
+import { DualSeriesChart } from '@/components/charts/DualSeriesChart'
 import { PingChart } from '@/components/charts/PingChart'
 import type { KomariNode, KomariPublicConfig, KomariRecord } from '@/types/komari'
 import type { PingHistory } from '@/api/client'
@@ -36,7 +42,12 @@ import {
   daysUntil,
   resolveRamPercent,
 } from '@/utils/format'
-import { bucketLoadHistory } from '@/utils/load'
+import { bucketLoadHistory, highLoadLimit } from '@/utils/load'
+import { regionToISO } from '@/utils/region'
+import { nodeToCityLabel, nodeToLonLat } from '@/utils/cities'
+import { expiryLevel, LEVEL_COLOR, loadLevel, usageLevel, type Level } from '@/utils/status'
+import { timeAxisLabels } from '@/utils/timeAxis'
+import { nodeStatus } from '@/hooks/v2'
 import { aggregatePingByTarget, hasPingData } from '@/utils/ping'
 import { contentFs } from '@/utils/fontScale'
 import { filterWindowsByRetention, getRecordRetentionHours } from '@/utils/retention'
@@ -44,6 +55,7 @@ import { useNodeHistory } from '@/hooks/useNodeHistory'
 import { useNodeTelemetry } from '@/hooks/useNodeTelemetry'
 import { NetworkQualityPanel } from '@/components/v2/NetworkQualityPanel'
 import { ConnectionsPanel } from '@/components/v2/ConnectionsPanel'
+import { SystemStatusFooter } from '@/components/v2/SystemStatusFooter'
 import { useElementWidth } from '@/hooks/useElementWidth'
 import { hashFor } from '@/router/route'
 import { useMobileDrawer } from '@/hooks/useMediaQuery'
@@ -87,9 +99,6 @@ interface Props {
 function formatPctValue(v: number): string {
   return `${v.toFixed(1)}%`
 }
-function formatBytesAxis(v: number): string {
-  return formatBytes(v, 0)
-}
 
 /** Build a synthetic Heartbeat 7d series from ping history.
  *
@@ -118,7 +127,6 @@ function deriveHeartbeat7d(pingHistory: PingHistory): HeartbeatCell[] {
 
   const cells: HeartbeatCell[] = Array.from({ length: CELLS }, (_, i) => {
     const cellStart = start + i * cellMs
-    const cellEnd = cellStart + cellMs
     const date = new Date(cellStart)
     const day = date.getMonth() + 1 + '/' + date.getDate()
     const hour = String(date.getHours()).padStart(2, '0')
@@ -189,8 +197,9 @@ function deriveAlertsForNode(
 
   const expDays = node.expired_at ? daysUntil(node.expired_at) : undefined
   if (expDays != null) {
-    if (expDays <= 7) push('bad', 'EXPIRE', `订阅 ${expDays} 天后到期`)
-    else if (expDays <= 30) push('warn', 'EXPIRE', `订阅 ${expDays} 天后到期`)
+    if (expDays < 0) push('warn', 'EXPIRED', `订阅已过期 ${-expDays} 天`)
+    else if (expDays < 7) push('warn', 'EXPIRE', `订阅 ${expDays} 天后到期`)
+    else if (expDays < 30) push('info', 'EXPIRE', `订阅 ${expDays} 天后到期`)
   }
 
   if (out.length === 0) {
@@ -210,565 +219,237 @@ function deriveAlertsForNode(
    Sub-components
    ───────────────────────────────────────────────────────────────────────── */
 
-/**
- * StatusPlate — 顶部 3 联状态铭牌(NODE TIER / OPERATIONAL STATE / UPLINK STATUS)。
- * 精密金工质感:多层 inset shadow,dot 指示符,等宽字数值。
- * 数据全部从节点状态派生,不发明假指标。
- */
-function StatusPlate({
-  label,
-  value,
-  dot,
-}: {
-  label: string
-  value: React.ReactNode
-  dot?: 'good' | 'warn' | 'bad' | null
-}) {
-  const dotColor =
-    dot === 'good'
-      ? 'var(--signal-good)'
-      : dot === 'warn'
-        ? 'var(--signal-warn)'
-        : dot === 'bad'
-          ? 'var(--signal-bad)'
-          : null
-  return (
-    <div
-      style={{
-        padding: '8px 14px',
-        background: 'var(--bg-1)',
-        border: '1px solid var(--edge-deep)',
-        boxShadow:
-          'inset 0 1px 0 var(--edge-bright), inset 0 -1px 0 var(--edge-engrave)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 4,
-        minWidth: 130,
-        flex: '0 0 auto',
-      }}
-    >
-      <div
-        style={{
-          fontFamily: 'var(--font-mono)',
-          fontSize: contentFs(8),
-          letterSpacing: '0.18em',
-          color: 'var(--fg-2)',
-          textTransform: 'uppercase',
-        }}
-      >
-        {label}
-      </div>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          fontFamily: 'var(--font-mono)',
-          fontSize: contentFs(13),
-          fontWeight: 500,
-          color: 'var(--fg-0)',
-          letterSpacing: '0.05em',
-        }}
-      >
-        {dotColor && (
-          <span
-            style={{
-              width: 6,
-              height: 6,
-              borderRadius: '50%',
-              background: dotColor,
-              boxShadow: `0 0 6px ${dotColor}`,
-              display: 'inline-block',
-            }}
-          />
-        )}
-        {value}
-      </div>
-    </div>
-  )
+const ALERT_COLOR: Record<AlertItem['level'], string> = {
+  good: 'var(--signal-good)',
+  warn: 'var(--signal-warn)',
+  bad: 'var(--signal-bad)',
+  info: 'var(--signal-info)',
 }
 
-/**
- * ResourceRow — 横向铭牌进度条(参考图风格,替代 RadialGauge)。
- * 紧凑、克制,适合左侧栏在不占大空间下展示 4 个核心指标。
- */
-function ResourceRow({
-  label,
-  value,
-  pct,
-  detail,
-  status,
-}: {
-  label: string
-  value: string
-  pct: number
-  detail?: string
-  status?: 'good' | 'warn' | 'bad'
-}) {
-  const fillColor =
-    status === 'bad'
-      ? 'var(--signal-bad)'
-      : status === 'warn'
-        ? 'var(--signal-warn)'
-        : 'var(--accent-bright)'
-  const clampedPct = Math.max(0, Math.min(100, pct))
+/** Counts by severity over the alerts themselves; the badge is the worst one. */
+function AlertCenter({ alerts, stretch }: { alerts: AlertItem[]; stretch: boolean }) {
+  const count = (level: AlertItem['level']) => alerts.filter((a) => a.level === level).length
+  const critical = count('bad')
+  const warning = count('warn')
+  const info = count('info')
+  const cell = (label: string, n: number, color: string) => ({
+    label,
+    value: <span style={{ fontSize: contentFs(20), lineHeight: 1.2 }}>{n}</span>,
+    color: n > 0 ? color : 'var(--fg-3)',
+  })
   return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '32px 44px 1fr auto',
-        alignItems: 'center',
-        gap: 8,
-        padding: '7px 0',
-        borderBottom: '1px dashed var(--edge-engrave)',
-      }}
+    <CardFrame
+      title="Alert Center"
+      code="ALT · 10"
+      inset
+      style={stretch ? { flex: '1 0 auto' } : undefined}
+      action={
+        <StatusBadge
+          status={critical ? 'bad' : warning ? 'warn' : info ? 'info' : 'good'}
+          label={
+            critical
+              ? `${critical} CRIT`
+              : warning
+                ? `${warning} WARN`
+                : info
+                  ? `${info} INFO`
+                  : 'OK'
+          }
+        />
+      }
     >
-      <div
-        style={{
-          width: 28,
-          height: 28,
-          borderRadius: '50%',
-          border: '1px solid var(--edge-engrave)',
-          background: 'var(--bg-2)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontFamily: 'var(--font-mono)',
-          fontSize: contentFs(7),
-          color: 'var(--fg-2)',
-          letterSpacing: '0.05em',
-        }}
-      >
-        {label}
-      </div>
-      <div
-        style={{
-          fontFamily: 'var(--font-mono)',
-          fontSize: contentFs(11),
-          fontWeight: 500,
-          color: 'var(--fg-0)',
-          fontVariantNumeric: 'tabular-nums',
-        }}
-      >
-        {value}
-      </div>
-      <div
-        style={{
-          height: 4,
-          background: 'var(--bg-inset)',
-          border: '1px solid var(--edge-engrave)',
-          position: 'relative',
-          overflow: 'hidden',
-        }}
-      >
-        <div
-          style={{
-            position: 'absolute',
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: `${clampedPct}%`,
-            background: fillColor,
-            boxShadow: `0 0 4px ${fillColor}`,
-            transition: 'width 0.4s ease',
-          }}
+      <div style={{ padding: 14, borderBottom: '1px solid var(--edge-engrave)' }}>
+        <ReadoutGrid
+          columns={3}
+          items={[
+            cell('CRITICAL', critical, ALERT_COLOR.bad),
+            cell('WARNING', warning, ALERT_COLOR.warn),
+            cell('INFO', info, ALERT_COLOR.info),
+          ]}
         />
       </div>
-      <div
-        style={{
-          fontFamily: 'var(--font-mono)',
-          fontSize: contentFs(9),
-          color: 'var(--fg-2)',
-          fontVariantNumeric: 'tabular-nums',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {detail ?? ''}
-      </div>
-    </div>
-  )
-}
-
-/**
- * AlertCounts — CRITICAL / WARNING / INFO 三联大计数,放在 ALERT CENTER 卡顶部。
- */
-function AlertCounts({
-  critical,
-  warning,
-  info,
-}: {
-  critical: number
-  warning: number
-  info: number
-}) {
-  const cells: { num: number; label: string; color: string }[] = [
-    { num: critical, label: 'CRITICAL', color: 'var(--signal-bad)' },
-    { num: warning, label: 'WARNING', color: 'var(--signal-warn)' },
-    { num: info, label: 'INFO', color: 'var(--fg-2)' },
-  ]
-  return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '1fr 1fr 1fr',
-        gap: 6,
-        padding: '6px 12px 8px',
-      }}
-    >
-      {cells.map((c) => (
+      {alerts.map((a) => (
         <div
-          key={c.label}
+          key={a.code}
+          className="panel-row"
           style={{
-            padding: '12px 6px',
-            background: 'var(--bg-2)',
-            border: '1px solid var(--edge-engrave)',
-            boxShadow: 'inset 0 1px 0 var(--edge-bright)',
-            display: 'flex',
-            flexDirection: 'column',
+            display: 'grid',
+            gridTemplateColumns: '14px auto minmax(0, 1fr) auto',
             alignItems: 'center',
-            gap: 4,
+            gap: 10,
+            minHeight: 34,
+            padding: '0 14px',
           }}
         >
-          <div
+          <span style={{ display: 'inline-flex', color: ALERT_COLOR[a.level] }}>
+            {a.level === 'good' ? <StatusDot status="good" size={6} /> : Icon.alert}
+          </span>
+          <SerialPlate>{a.code}</SerialPlate>
+          <span
+            title={a.message}
             style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: contentFs(26),
-              fontWeight: 500,
-              fontVariantNumeric: 'tabular-nums',
-              color: c.num > 0 ? c.color : 'var(--fg-3)',
-              lineHeight: 1,
+              fontSize: contentFs(11.5),
+              color: 'var(--fg-0)',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
             }}
           >
-            {c.num}
-          </div>
-          <div
-            style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: contentFs(8),
-              letterSpacing: '0.15em',
-              color: 'var(--fg-2)',
-            }}
-          >
-            {c.label}
-          </div>
+            {a.message}
+          </span>
+          <StatusBadge status={a.level} label={a.levelLabel} dense />
         </div>
       ))}
-    </div>
+    </CardFrame>
   )
 }
 
-/** A row of "label : value" lines, minimal spacing, for system info blocks. */
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '64px 1fr',
-        alignItems: 'baseline',
-        padding: '4px 0',
-        borderBottom: '1px dashed var(--edge-engrave)',
-        fontFamily: 'var(--font-mono)',
-        fontSize: contentFs(10.5),
-      }}
-    >
-      <span
-        style={{
-          color: 'var(--fg-3)',
-          letterSpacing: '0.18em',
-          textTransform: 'uppercase',
-          fontSize: contentFs(9),
-        }}
-      >
-        {label}
-      </span>
-      <span
-        style={{
-          color: 'var(--fg-1)',
-          fontVariantNumeric: 'tabular-nums',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {value}
-      </span>
-    </div>
-  )
-}
-
-/** A horizontal allocation bar — used / total with a thin precision bar. */
-function AllocationBar({
-  label,
-  used,
-  total,
-  formatFn = (v) => formatBytes(v, 1),
-}: {
-  label: string
-  used?: number
-  total?: number
-  formatFn?: (v: number) => string
-}) {
-  const pct =
-    used != null && total && total > 0 ? Math.min(100, (used / total) * 100) : 0
-  const color =
-    pct >= 85 ? 'var(--signal-bad)' : pct >= 65 ? 'var(--signal-warn)' : 'var(--accent)'
-  return (
-    <div style={{ padding: '6px 0', borderBottom: '1px dashed var(--edge-engrave)' }}>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'baseline',
-          marginBottom: 4,
-          fontFamily: 'var(--font-mono)',
-        }}
-      >
-        <span
-          style={{
-            fontSize: contentFs(9),
-            color: 'var(--fg-3)',
-            letterSpacing: '0.18em',
-            textTransform: 'uppercase',
-          }}
-        >
-          {label}
-        </span>
-        <span style={{ fontSize: contentFs(10), color: 'var(--fg-1)', fontVariantNumeric: 'tabular-nums' }}>
-          {used != null && total != null && total > 0
-            ? `${formatFn(used)} / ${formatFn(total)}`
-            : '—'}
-        </span>
-      </div>
-      <div
-        style={{
-          height: 4,
-          background: 'var(--bg-inset)',
-          border: '1px solid var(--edge-engrave)',
-          position: 'relative',
-        }}
-      >
-        <div
-          style={{
-            position: 'absolute',
-            left: 0,
-            top: 0,
-            bottom: 0,
-            width: `${pct}%`,
-            background: color,
-            boxShadow: pct > 0 ? `0 0 4px ${color}` : 'none',
-          }}
-        />
-      </div>
-    </div>
-  )
-}
-
-/** Heartbeat strip — 28 cells representing the past 7 days. */
+/** Heartbeat strip — 28 cells of six hours, ruled off by day. */
 function HeartbeatStrip({ cells }: { cells: HeartbeatCell[] }) {
-  const upPct =
-    cells.filter((c) => c.state === 1).length /
-    Math.max(1, cells.filter((c) => c.state !== -1).length)
-  const fails = cells.filter((c) => c.state === 0).length
-  const haveData = cells.some((c) => c.state !== -1)
-
+  const known = cells.filter((c) => c.state !== -1)
+  const up = known.filter((c) => c.state === 1).length
+  const perDay = cells.length / 7
   return (
-    <div>
-      <div style={{ display: 'flex', gap: 2 }}>
-        {cells.map((c, i) => {
-          const bg =
-            c.state === 1
-              ? 'var(--signal-good)'
-              : c.state === 0
-                ? 'var(--signal-bad)'
-                : 'var(--bg-inset)'
-          const glow =
-            c.state === 1 ? '0 0 4px var(--signal-good)' : 'none'
-          return (
-            <div
-              key={i}
-              title={`${c.label} · ${
-                c.state === 1 ? 'OK' : c.state === 0 ? 'LOSS' : 'no data'
-              }`}
-              style={{
-                flex: 1,
-                height: 12,
-                background: bg,
-                border: '1px solid var(--edge-engrave)',
-                boxShadow: glow,
-              }}
-            />
-          )
-        })}
+    <>
+      <BlockMeter
+        height={16}
+        gap={2}
+        cells={cells.map((c) =>
+          c.state === 1 ? 'var(--signal-good)' : c.state === 0 ? 'var(--signal-bad)' : null,
+        )}
+        titles={cells.map(
+          (c) => `${c.label} · ${c.state === 1 ? 'OK' : c.state === 0 ? 'LOSS' : 'no data'}`,
+        )}
+      />
+      <div
+        className="mono tnum"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(7, 1fr)',
+          gap: 2,
+          marginTop: 3,
+          fontSize: contentFs(8.5),
+          color: 'var(--fg-3)',
+        }}
+      >
+        {Array.from({ length: 7 }, (_, d) => (
+          <span
+            key={d}
+            style={{ borderLeft: '1px solid var(--grid-line-strong)', paddingLeft: 4, paddingTop: 2 }}
+          >
+            {cells[d * perDay].label.split(' ')[0]}
+          </span>
+        ))}
       </div>
       <div
         style={{
           display: 'flex',
           justifyContent: 'space-between',
-          marginTop: 6,
-          fontFamily: 'var(--font-mono)',
-          fontSize: contentFs(9),
-          color: 'var(--fg-3)',
-          letterSpacing: '0.16em',
+          marginTop: 10,
+          paddingTop: 9,
+          borderTop: '1px solid var(--edge-engrave)',
         }}
       >
-        <Etch>UPTIME {haveData ? `${(upPct * 100).toFixed(1)}%` : '—'}</Etch>
-        <Etch>FAILS · {fails}</Etch>
-        <Etch>DERIVED · PING</Etch>
+        <Etch color={known.length > 0 && up === known.length ? 'var(--signal-good)' : undefined}>
+          UPTIME {known.length > 0 ? `${((up / known.length) * 100).toFixed(1)}%` : '—'}
+        </Etch>
+        <Etch>FAILS · {known.length - up}</Etch>
+        <Etch>FROM PING</Etch>
       </div>
-    </div>
+    </>
   )
 }
 
-/** Inter-target latency rows — current node's recent ping to each speed test target. */
+/** Average latency from this node to each target; full scale is 300 ms. */
 function TargetLatencyList({
   targets,
 }: {
   targets: { name: string; value: number; loss: number }[]
 }) {
-  if (targets.length === 0) {
-    return (
-      <div
-        style={{
-          padding: '20px 0',
-          textAlign: 'center',
-          color: 'var(--fg-3)',
-          fontFamily: 'var(--font-mono)',
-          fontSize: contentFs(10),
-          letterSpacing: '0.16em',
-        }}
-      >
-        NO PING TARGETS
-      </div>
-    )
-  }
+  if (targets.length === 0) return <EmptyNote>NO PING TARGETS</EmptyNote>
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      {targets.slice(0, 8).map((t, i) => {
-        const c =
-          t.value > 200
-            ? 'var(--signal-bad)'
-            : t.value > 100
-              ? 'var(--signal-warn)'
-              : 'var(--signal-good)'
-        // Bar scales 0..300ms — most realistic global latencies fit here.
-        const w = Math.min(100, (t.value / 300) * 100)
+    <>
+      {targets.slice(0, 8).map((t) => {
+        const dead = t.loss >= 100
+        const color = LEVEL_COLOR[t.value > 200 || dead ? 'bad' : t.value > 100 ? 'warn' : 'good']
         return (
           <div
-            key={i}
+            key={t.name}
+            className="panel-row mono tnum"
             style={{
               display: 'grid',
-              gridTemplateColumns: '1fr 60px 70px',
-              gap: 8,
+              gridTemplateColumns: 'minmax(0, 1fr) 84px 44px 34px',
               alignItems: 'center',
-              padding: '4px 0',
-              borderBottom: '1px dashed var(--edge-engrave)',
-              fontFamily: 'var(--font-mono)',
+              gap: 10,
+              minHeight: 28,
+              padding: '0 14px',
+              fontSize: contentFs(11),
+              textAlign: 'right',
             }}
           >
             <span
+              title={t.name}
               style={{
-                fontSize: contentFs(10),
-                color: 'var(--fg-2)',
+                textAlign: 'left',
+                fontFamily: 'var(--font-sans)',
+                color: 'var(--fg-1)',
+                whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
               }}
-              title={t.name}
             >
               {t.name}
             </span>
-            <div
-              style={{
-                height: 4,
-                background: 'var(--bg-inset)',
-                border: '1px solid var(--edge-engrave)',
-                position: 'relative',
-              }}
-            >
-              <div
-                style={{
-                  position: 'absolute',
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: `${w}%`,
-                  background: c,
-                  boxShadow: `0 0 3px ${c}`,
-                }}
-              />
-            </div>
-            <span
-              style={{
-                fontSize: contentFs(10),
-                color: c,
-                fontWeight: 600,
-                textAlign: 'right',
-                fontVariantNumeric: 'tabular-nums',
-              }}
-            >
-              {t.value.toFixed(0)}ms
-              {t.loss > 0 ? (
-                <span style={{ color: 'var(--fg-3)', fontWeight: 400 }}>
-                  {' · '}
-                  {t.loss.toFixed(0)}%
-                </span>
-              ) : null}
+            <BlockMeter value={dead ? 0 : Math.max(8, t.value / 3)} blocks={12} color={color} />
+            <span style={{ color, fontWeight: 500 }}>{dead ? '—' : `${t.value.toFixed(0)}ms`}</span>
+            <span style={{ fontSize: contentFs(9.5), color: t.loss > 5 ? 'var(--signal-warn)' : 'var(--fg-3)' }}>
+              {t.loss.toFixed(0)}%
             </span>
           </div>
         )
       })}
-    </div>
+    </>
   )
 }
 
 /** Bottom-of-page mini telemetry strip — 8 cells, instant snapshot. */
-function TelemetryBar({
-  record,
-  online,
-}: {
-  record?: KomariRecord
-  online: boolean
-}) {
-  const memPct = resolveRamPercent(record?.memory_used, record?.memory_total) ?? 0
+function TelemetryBar({ record, online }: { record?: KomariRecord; online: boolean }) {
+  const memPct = resolveRamPercent(record?.memory_used, record?.memory_total)
   const diskPct =
     record?.disk_used != null && record?.disk_total
       ? (record.disk_used / record.disk_total) * 100
-      : 0
+      : undefined
+  const pct = (label: string, v: number | undefined) => {
+    const level = usageLevel(v)
+    return {
+      label,
+      value: online && v != null ? `${v.toFixed(0)}%` : '—',
+      color: level === 'good' ? 'var(--fg-0)' : LEVEL_COLOR[level],
+    }
+  }
   const cells: { label: string; value: string; color: string }[] = [
-    {
-      label: 'CPU',
-      value: online ? `${(record?.cpu ?? 0).toFixed(0)}%` : '—',
-      color: (record?.cpu ?? 0) > 80 ? 'var(--signal-warn)' : 'var(--fg-0)',
-    },
-    {
-      label: 'MEM',
-      value: online && record?.memory_total ? `${memPct.toFixed(0)}%` : '—',
-      color: memPct > 80 ? 'var(--signal-warn)' : 'var(--fg-0)',
-    },
-    {
-      label: 'DISK',
-      value: online && record?.disk_total ? `${diskPct.toFixed(0)}%` : '—',
-      color: diskPct > 80 ? 'var(--signal-warn)' : 'var(--fg-0)',
-    },
+    pct('CPU', record?.cpu),
+    pct('MEM', memPct),
+    pct('DISK', diskPct),
     {
       label: 'NET ↑',
       value: online ? formatBps(record?.network_tx ?? 0) : '—',
-      color: 'var(--signal-good)',
+      color: 'var(--accent-bright)',
     },
     {
       label: 'NET ↓',
       value: online ? formatBps(record?.network_rx ?? 0) : '—',
-      color: 'var(--signal-info)',
+      color: 'var(--signal-good)',
     },
     {
       label: 'PING',
       value: online && record?.ping != null ? `${record.ping.toFixed(0)}ms` : '—',
-      color: 'var(--accent-bright)',
+      color: (record?.ping ?? 0) > 200 ? 'var(--signal-warn)' : 'var(--fg-0)',
     },
     {
       label: 'LOSS',
       value: online && record?.loss != null ? `${record.loss.toFixed(1)}%` : '—',
-      color: (record?.loss ?? 0) > 1 ? 'var(--signal-warn)' : 'var(--fg-0)',
+      color: (record?.loss ?? 0) > 5 ? 'var(--signal-warn)' : 'var(--fg-0)',
     },
     {
       label: 'PROC',
@@ -777,46 +458,30 @@ function TelemetryBar({
     },
   ]
 
-  // Mobile reflow: 8-cell strip is way too dense at 380px. Drop to 4 cols
-  // on phones (auto-stacks to 4×2). The borderRight separator runs on every
-  // column except those that are visually rightmost in the current row.
   return (
     <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(var(--telemetry-cols, 8), 1fr)',
-        background: 'var(--bg-1)',
-        border: '1px solid var(--edge-mid)',
-        boxShadow: 'inset 0 1px 0 var(--edge-bright)',
-      }}
-      className="hub-telemetry-bar"
+      className="precision-card hub-telemetry-bar"
+      style={{ display: 'grid', gridTemplateColumns: 'repeat(var(--telemetry-cols, 8), 1fr)' }}
     >
       {cells.map((c, i) => (
         <div
-          key={i}
+          key={c.label}
           className="hub-telemetry-cell"
           style={{
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'baseline',
             justifyContent: 'space-between',
-            padding: '8px 14px',
-            // borderRight is set inline for desktop; on mobile (4 cols), CSS
-            // overrides the right separator on the 4th cell of each row,
-            // and adds a borderTop to the second row to tie it visually.
-            fontFamily: 'var(--font-mono)',
+            flexWrap: 'wrap',
+            gap: '2px 8px',
+            padding: '10px 14px',
+            // On phones the stylesheet switches to four columns and moves the cuts.
             borderRight: i < 7 ? '1px solid var(--edge-engrave)' : 'none',
           }}
         >
-          <span style={{ fontSize: contentFs(9), color: 'var(--fg-3)', letterSpacing: '0.18em' }}>
-            {c.label}
-          </span>
+          <Etch>{c.label}</Etch>
           <span
-            style={{
-              fontSize: contentFs(13),
-              color: c.color,
-              fontWeight: 600,
-              fontVariantNumeric: 'tabular-nums',
-            }}
+            className="mono tnum"
+            style={{ fontSize: contentFs(12.5), fontWeight: 500, color: c.color, whiteSpace: 'nowrap' }}
           >
             {c.value}
           </span>
@@ -824,6 +489,20 @@ function TelemetryBar({
       ))}
     </div>
   )
+}
+
+const column = { display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 } as const
+/** Cards side by side while each has room, stacked when not. */
+const stack = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
+  gap: 14,
+} as const
+
+function formatLonLat([lon, lat]: [number, number]): string {
+  const part = (v: number, pos: string, neg: string) =>
+    `${Math.abs(v).toFixed(2)}°${v >= 0 ? pos : neg}`
+  return `${part(lat, 'N', 'S')} ${part(lon, 'E', 'W')}`
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -948,19 +627,6 @@ export function HubPage({
     [node, record],
   )
 
-  // CRITICAL / WARNING / INFO 三联计数 — 给 ALERT CENTER 卡顶部的大数字面板用。
-  const alertCounts = useMemo(() => {
-    let critical = 0,
-      warning = 0,
-      info = 0
-    for (const a of alerts) {
-      if (a.level === 'bad') critical++
-      else if (a.level === 'warn') warning++
-      else if (a.level === 'info') info++
-    }
-    return { critical, warning, info }
-  }, [alerts])
-
   // Global stats for the topbar.
   const globalOnline = useMemo(() => {
     let n = 0
@@ -968,12 +634,7 @@ export function HubPage({
     return n
   }, [nodes, records])
 
-  // Responsive layout — measure the inner content area and pick a column
-  // strategy based on available width. The ratchet:
-  //   ≥ 1500px → 3 cols (left identity / center charts / right alerts+heartbeat)
-  //   1080..1500 → 2 cols up top (left / center) and the right group sinks
-  //                to its own row below as a 3-card horizontal strip
-  //   < 1080px (mobile/half-width) → fully stacked single column
+  // The layout follows the width of the content area, not of the window.
   const [mainRef, mainWidth] = useElementWidth<HTMLDivElement>(1400)
   const layoutMode: 'wide' | 'mid' | 'narrow' =
     mainWidth >= 1500 ? 'wide' : mainWidth >= 1080 ? 'mid' : 'narrow'
@@ -991,7 +652,13 @@ export function HubPage({
           minHeight: '100vh',
         }}
       >
-        <Sidebar active="hub" mobileOpen={drawer.open} onMobileClose={drawer.onClose} hubTargetUuid={hubTargetUuid} />
+        <Sidebar
+        active="hub"
+        mobileOpen={drawer.open}
+        onMobileClose={drawer.onClose}
+        hubTargetUuid={hubTargetUuid}
+        status={<SystemStatusFooter conn={conn} lastUpdate={lastUpdate} />}
+      />
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           <Topbar
             title={siteName}
@@ -1034,51 +701,155 @@ export function HubPage({
       ? (record.disk_used / record.disk_total) * 100
       : 0
 
-  // The big resource gauge — combined CPU/MEM/DISK as a "system load" score.
-  // We use the highest individual to pick the status color (a single hot
-  // metric should already trip the warning). The four gauges below render
-  // each metric separately, so we don't need a synthesized value.
-  const resStatus: 'good' | 'warn' | 'bad' = !online
-    ? 'bad'
-    : Math.max(record?.cpu ?? 0, memPct, diskPct) > 85
-      ? 'bad'
-      : Math.max(record?.cpu ?? 0, memPct, diskPct) > 65
-        ? 'warn'
-        : 'good'
+  const status = nodeStatus(record)
+  const xLabels = timeAxisLabels(HOURS)
+  const level = {
+    cpu: usageLevel(record?.cpu),
+    mem: usageLevel(memPct),
+    disk: usageLevel(diskPct),
+    load: loadLevel(record?.load1, highLoadLimit(node)),
+  }
+  const days = daysUntil(node.expired_at)
+  const usage = (used?: number, total?: number) =>
+    online && used != null && total ? `${formatBytes(used, 1)} / ${formatBytes(total, 1)}` : ''
 
-  // Status plate derivations — 顶部 3 联铭牌的数据来源,全部派生,不发明假指标。
-  // NODE TIER 从 node.tags 找以 "tier-" 或 "tier:" 开头的 tag(用户在 Komari admin
-  // 给节点打的标签)。Komari tag 是扁平字符串列表,没有 key/value 结构。
-  const tierTag = labels.raw.find((l) =>
-    /^tier[-:]/i.test(l.value),
-  )?.value
-  const nodeTierText = tierTag
-    ? tierTag.replace(/^tier[-:]\s*/i, 'TIER-').toUpperCase()
-    : '—'
-
-  const opStateText: string = !online
-    ? 'OFFLINE'
-    : resStatus === 'bad'
-      ? 'CRITICAL'
-      : resStatus === 'warn'
-        ? 'DEGRADED'
-        : 'STABLE'
-  const opStateDot: 'good' | 'warn' | 'bad' = !online
-    ? 'bad'
-    : resStatus === 'bad'
-      ? 'bad'
-      : resStatus === 'warn'
-        ? 'warn'
-        : 'good'
-
-  const uplinkText: string =
+  // Tags are a flat list; an admin can mark a tier with "tier-…" or "tier:…".
+  const tierTag = labels.raw.find((l) => /^tier[-:]/i.test(l.value))?.value
+  const uplink: { text: string; dot: Level } =
     conn === 'open'
-      ? 'ACTIVE'
-      : conn === 'connecting'
-        ? 'LINKING'
-        : 'LOST'
-  const uplinkDot: 'good' | 'warn' | 'bad' =
-    conn === 'open' ? 'good' : conn === 'connecting' ? 'warn' : 'bad'
+      ? { text: 'ACTIVE', dot: 'good' }
+      : conn === 'connecting' || conn === 'idle'
+        ? { text: 'LINKING', dot: 'warn' }
+        : { text: 'LOST', dot: 'bad' }
+  const states: Spec[] = [
+    {
+      label: 'STATE',
+      value: { good: 'STABLE', warn: 'DEGRADED', bad: 'OFFLINE' }[status],
+      dot: status,
+      sub: online ? undefined : 'NO SIGNAL',
+    },
+    { label: 'UPLINK', value: uplink.text, dot: uplink.dot },
+    { label: 'UPTIME', value: online ? formatUptime(record?.uptime) : '—' },
+    {
+      label: 'TRAFFIC ↑',
+      value: record?.network_total_up ? formatBytes(record.network_total_up) : '—',
+    },
+    {
+      label: 'TRAFFIC ↓',
+      value: record?.network_total_down ? formatBytes(record.network_total_down) : '—',
+    },
+    {
+      label: 'EXPIRES',
+      value: days != null ? (days < 0 ? '已过期' : `${days} 天`) : '—',
+      color: expiryLevel(days) === 'good' ? undefined : LEVEL_COLOR[expiryLevel(days)],
+    },
+  ]
+  if (tierTag) {
+    states.push({ label: 'NODE TIER', value: tierTag.replace(/^tier[-:]\s*/i, 'TIER-').toUpperCase() })
+  }
+
+  const os = record?.os || node.os || '—'
+  const cpuName = node.cpu_name || record?.cpu_model || node.cpu_model || '—'
+  const iso = regionToISO(node.region)
+  const city = nodeToCityLabel(node)
+  const lonLat = nodeToLonLat(node)
+
+  const identity = (
+    <CardFrame title="System Identity" code="SYS · 01" inset>
+      <ReadingRow label="Host" value={node.name ?? '—'} title={node.name} />
+      {node.ip && <ReadingRow label="IPv4" value={node.ip} />}
+      <ReadingRow
+        label="Region"
+        value={node.region ? [node.region, iso].filter((v, i, a) => v && a.indexOf(v) === i).join(' ') : '—'}
+      />
+      <ReadingRow label="OS" value={os} title={os} />
+      <ReadingRow label="CPU" value={cpuName} title={cpuName} />
+      <ReadingRow label="Cores" value={node.cpu_cores ?? '—'} unit="threads" />
+      <ReadingRow label="Arch" value={node.arch ?? '—'} />
+    </CardFrame>
+  )
+  const resources = (
+    <CardFrame title="Resources" code="RES · 02" inset>
+      <GaugeRow
+        label="CPU"
+        value={online ? (record?.cpu ?? 0).toFixed(1) : '—'}
+        unit="%"
+        pct={online ? (record?.cpu ?? 0) : 0}
+        detail={node.cpu_cores ? `${node.cpu_cores} cores` : ''}
+        level={online ? level.cpu : 'good'}
+        color="var(--signal-info)"
+      />
+      <GaugeRow
+        label="Memory"
+        value={online && record?.memory_total ? memPct.toFixed(1) : '—'}
+        unit="%"
+        pct={online ? memPct : 0}
+        detail={usage(record?.memory_used, record?.memory_total)}
+        level={online ? level.mem : 'good'}
+      />
+      <GaugeRow
+        label="Disk"
+        value={online && record?.disk_total ? diskPct.toFixed(1) : '—'}
+        unit="%"
+        pct={online ? diskPct : 0}
+        detail={usage(record?.disk_used, record?.disk_total)}
+        level={online ? level.disk : 'good'}
+        color="var(--signal-warn)"
+      />
+      {!!record?.swap_total && (
+        <GaugeRow
+          label="Swap"
+          value={online ? (((record.swap_used ?? 0) / record.swap_total) * 100).toFixed(1) : '—'}
+          unit="%"
+          pct={online ? ((record.swap_used ?? 0) / record.swap_total) * 100 : 0}
+          detail={usage(record.swap_used ?? 0, record.swap_total)}
+          color="var(--accent-dim)"
+        />
+      )}
+      <GaugeRow
+        label="Load"
+        value={online ? (record?.load1 ?? 0).toFixed(2) : '—'}
+        pct={online ? ((record?.load1 ?? 0) / highLoadLimit(node)) * 100 : 0}
+        detail={`limit ${highLoadLimit(node)}`}
+        level={online ? level.load : 'good'}
+        color="var(--signal-good)"
+      />
+    </CardFrame>
+  )
+  const heartbeat = (
+    <CardFrame title="Heartbeat · 7D" code="HRT · 03">
+      <HeartbeatStrip cells={heartbeatCells} />
+    </CardFrame>
+  )
+  const pings = (
+    <CardFrame
+      title="Ping Targets"
+      code="LAT · 04"
+      inset
+      style={layoutMode === 'wide' ? { flex: '1 0 auto' } : undefined}
+      action={<Etch>AVG · LOSS</Etch>}
+    >
+      <TargetLatencyList targets={targetSummaries} />
+    </CardFrame>
+  )
+  const alertCenter = <AlertCenter alerts={alerts} stretch={layoutMode === 'mid'} />
+  // These two need Komari 1.2.6+, and hide when the node never reports the data.
+  const quality = telemetry.supported && telemetry.quality.length > 0 && (
+    <NetworkQualityPanel stats={telemetry.quality} code="NET · 11" windowLabel={windowSpec.label} />
+  )
+  const connections = telemetry.supported && telemetry.tcp.length > 0 && (
+    <ConnectionsPanel
+      tcp={telemetry.tcp}
+      tcpNow={telemetry.tcpNow}
+      udpNow={telemetry.udpNow}
+      procNow={telemetry.procNow}
+      tcpMean={telemetry.tcpMean}
+      xLabels={xLabels}
+      chartHeight={layoutMode === 'wide' ? 240 : 150}
+      code="CON · 12"
+      windowLabel={windowSpec.label}
+    />
+  )
 
   const subtitle = `${
     labels.raw.length > 0 ? labels.raw.map((l) => l.value).join(' · ') + ' · ' : ''
@@ -1095,7 +866,13 @@ export function HubPage({
         minHeight: '100vh',
       }}
     >
-      <Sidebar active="hub" mobileOpen={drawer.open} onMobileClose={drawer.onClose} hubTargetUuid={hubTargetUuid} />
+      <Sidebar
+        active="hub"
+        mobileOpen={drawer.open}
+        onMobileClose={drawer.onClose}
+        hubTargetUuid={hubTargetUuid}
+        status={<SystemStatusFooter conn={conn} lastUpdate={lastUpdate} />}
+      />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <Topbar
@@ -1131,11 +908,7 @@ export function HubPage({
         >
           {/* Status + hostname (clickable node switcher) */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <StatusDot
-              status={online ? 'good' : 'bad'}
-              size={10}
-              pulse={online}
-            />
+            <StatusDot status={status} size={8} pulse={online} />
             <NodeSwitcher
               current={node}
               nodes={nodes}
@@ -1182,38 +955,10 @@ export function HubPage({
           <a
             href={hashFor({ name: 'nodes', uuid })}
             title="返回标准详情"
-            style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: contentFs(10),
-              padding: '6px 12px',
-              background: 'var(--bg-0)',
-              color: 'var(--fg-2)',
-              border: '1px solid var(--edge-engrave)',
-              cursor: 'pointer',
-              letterSpacing: '0.18em',
-              textTransform: 'uppercase',
-              textDecoration: 'none',
-            }}
+            className="rail-btn"
           >
             ← DETAIL
           </a>
-        </div>
-
-        {/* Status plates strip — 3 联铭牌(NODE TIER / OPERATIONAL STATE / UPLINK STATUS)。
-            放在 command bar 之下、cockpit 主区之上。窄屏 wrap 成多行。 */}
-        <div
-          style={{
-            display: 'flex',
-            gap: 8,
-            padding: '10px 20px',
-            background: 'var(--bg-0)',
-            borderBottom: '1px solid var(--edge-engrave)',
-            flexWrap: 'wrap',
-          }}
-        >
-          <StatusPlate label="NODE TIER" value={nodeTierText} />
-          <StatusPlate label="OPERATIONAL STATE" value={opStateText} dot={opStateDot} />
-          <StatusPlate label="UPLINK STATUS" value={uplinkText} dot={uplinkDot} />
         </div>
 
         <main
@@ -1226,440 +971,222 @@ export function HubPage({
             gap: 14,
           }}
         >
-          {/* Top zone: layout adapts to available width.
-              wide  → 3 cols: identity | charts | alerts/heartbeat/ping
-              mid   → 2 cols: identity | charts; right group becomes a strip below
-              narrow → fully stacked single column */}
+          <SpecStrip items={states} />
+
+          {/* wide   → identity, reachability | charts and map | alerts, telemetry
+              mid    → identity, reachability, alerts | charts and map; telemetry below
+              narrow → stacked, small cards pairing up where they fit
+              The map is the elastic card: it takes up any difference in height. */}
           <div
             style={{
               display: 'grid',
               gridTemplateColumns:
                 layoutMode === 'wide'
-                  ? 'minmax(280px, 320px) minmax(0, 1fr) minmax(280px, 340px)'
+                  ? 'minmax(280px, 320px) minmax(0, 1fr) minmax(300px, 340px)'
                   : layoutMode === 'mid'
                     ? 'minmax(280px, 320px) minmax(0, 1fr)'
-                    : '1fr',
+                    : 'minmax(0, 1fr)',
               gap: 14,
-              alignItems: 'flex-start',
             }}
           >
-            {/* ── COL 1: identity + system + allocation ── */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <CardFrame title="System Identity" code="SYS · 01">
-                <div style={{ padding: '4px 12px 10px' }}>
-                  <InfoRow label="Host" value={node.name ?? '—'} />
-                  <InfoRow label="IPv4" value={node.ip ?? '—'} />
-                  <InfoRow label="Region" value={node.region ?? '—'} />
-                  <InfoRow label="OS" value={record?.os || node.os || '—'} />
-                  <InfoRow label="CPU" value={record?.cpu_model || node.cpu_model || '—'} />
-                  <InfoRow
-                    label="Cores"
-                    value={node.cpu_cores != null ? `${node.cpu_cores} threads` : '—'}
-                  />
-                  <InfoRow label="Arch" value={node.arch ?? '—'} />
-                  <InfoRow
-                    label="Uptime"
-                    value={online && record?.uptime != null ? formatUptime(record.uptime) : '—'}
-                  />
-                </div>
-              </CardFrame>
-
-              <CardFrame title="Allocation" code="ALC · 02">
-                <div style={{ padding: '4px 12px 10px' }}>
-                  <AllocationBar
-                    label="Memory"
-                    used={record?.memory_used}
-                    total={record?.memory_total}
-                  />
-                  <AllocationBar
-                    label="Disk"
-                    used={record?.disk_used}
-                    total={record?.disk_total}
-                  />
-                  <AllocationBar
-                    label="Swap"
-                    used={record?.swap_used}
-                    total={record?.swap_total}
-                  />
-                </div>
-              </CardFrame>
-
-              <CardFrame title="Resources" code="RES · 03">
-                <div style={{ padding: '8px 12px 10px' }}>
-                  <ResourceRow
-                    label="CPU"
-                    value={online ? `${(record?.cpu ?? 0).toFixed(1)}%` : '—'}
-                    pct={online ? record?.cpu ?? 0 : 0}
-                    detail={`${node.cpu_cores ?? '—'} cores`}
-                    status={resStatus}
-                  />
-                  <ResourceRow
-                    label="MEM"
-                    value={online && record?.memory_total ? `${memPct.toFixed(1)}%` : '—'}
-                    pct={online ? memPct : 0}
-                    detail={
-                      online && record?.memory_used != null && record?.memory_total
-                        ? `${formatBytes(record.memory_used, 1)} / ${formatBytes(record.memory_total, 1)}`
-                        : ''
-                    }
-                    status={memPct > 85 ? 'bad' : memPct > 65 ? 'warn' : 'good'}
-                  />
-                  <ResourceRow
-                    label="DISK"
-                    value={online && record?.disk_total ? `${diskPct.toFixed(1)}%` : '—'}
-                    pct={online ? diskPct : 0}
-                    detail={
-                      online && record?.disk_used != null && record?.disk_total
-                        ? `${formatBytes(record.disk_used, 1)} / ${formatBytes(record.disk_total, 1)}`
-                        : ''
-                    }
-                    status={diskPct > 85 ? 'bad' : diskPct > 65 ? 'warn' : 'good'}
-                  />
-                  <ResourceRow
-                    label="LOAD"
-                    value={online ? (record?.load1 ?? 0).toFixed(2) : '—'}
-                    pct={
-                      online
-                        ? Math.min(
-                            100,
-                            ((record?.load1 ?? 0) / Math.max(8, (node.cpu_cores ?? 1) * 2)) * 100,
-                          )
-                        : 0
-                    }
-                    detail={`1m / ${(record?.load1 ?? 0).toFixed(2)}`}
-                    status={
-                      (record?.load1 ?? 0) > (node.cpu_cores ?? 1) * 1.5
-                        ? 'bad'
-                        : (record?.load1 ?? 0) > (node.cpu_cores ?? 1)
-                          ? 'warn'
-                          : 'good'
-                    }
-                  />
-                </div>
-              </CardFrame>
+            <div style={layoutMode === 'narrow' ? stack : column}>
+              {identity}
+              {resources}
+              {heartbeat}
+              {pings}
+              {layoutMode === 'mid' && alertCenter}
+              {/* Fifth of five: full width, so no cell is left empty beside it */}
+              {layoutMode === 'narrow' && <div style={{ gridColumn: '1 / -1' }}>{alertCenter}</div>}
             </div>
 
-            {/* ── COL 2: 4 charts (CPU / MEM / NET / LATENCY) ── */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
-              {/* Time window selector */}
+            {/* ── Charts and map ── */}
+            <div style={column}>
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'flex-end',
+                  justifyContent: 'space-between',
                   gap: 8,
-                  padding: '4px 2px',
+                  minHeight: 30,
                 }}
               >
-                <Etch>WINDOW</Etch>
-                <Segmented
-                  size="sm"
-                  value={activeWindowKey}
-                  onChange={(v) => setWindowKey(v as WindowKey)}
-                  options={availableWindows.map((w) => ({ value: w.key, label: w.label }))}
-                />
+                <Etch>
+                  {history.loading
+                    ? 'LOADING'
+                    : `${history.load.count ?? history.load.records?.length ?? 0} SAMPLES`}
+                </Etch>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <Etch>WINDOW</Etch>
+                  <Segmented
+                    size="sm"
+                    value={activeWindowKey}
+                    onChange={(v) => setWindowKey(v as WindowKey)}
+                    options={availableWindows.map((w) => ({ value: w.key, label: w.label }))}
+                  />
+                </span>
               </div>
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+                  gridTemplateColumns: mainWidth < 640 ? 'minmax(0, 1fr)' : 'repeat(2, minmax(0, 1fr))',
                   gap: 14,
                 }}
               >
                 <CardFrame
                   title={`CPU · ${windowSpec.label}`}
-                  code="C · 04"
+                  code="C · 05"
                   action={
-                    <span
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: contentFs(11),
-                        color:
-                          (record?.cpu ?? 0) > 80 ? 'var(--signal-warn)' : 'var(--accent-bright)',
-                        fontWeight: 600,
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {online ? `${(record?.cpu ?? 0).toFixed(0)}%` : '—'}
-                    </span>
+                    <RailReading color={level.cpu === 'good' ? 'var(--signal-info)' : LEVEL_COLOR[level.cpu]}>
+                      {online ? `${(record?.cpu ?? 0).toFixed(1)}%` : '—'}
+                    </RailReading>
                   }
                 >
-                  <div style={{ padding: '8px 12px 12px' }}>
-                    <AreaChart
-                      data={buckets.cpu}
-                      height={120}
-                      times={bucketTimes}
-                      formatValue={formatPctValue}
-                      yMax={100}
-                      threshold={80}
-                    />
-                  </div>
+                  <AreaChart
+                    data={buckets.cpu}
+                    height={140}
+                    color="var(--signal-info)"
+                    times={bucketTimes}
+                    xLabels={xLabels}
+                    formatValue={formatPctValue}
+                    yMax={100}
+                    threshold={80}
+                  />
                 </CardFrame>
                 <CardFrame
                   title={`Memory · ${windowSpec.label}`}
-                  code="C · 05"
+                  code="C · 06"
                   action={
-                    <span
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: contentFs(11),
-                        color: memPct > 80 ? 'var(--signal-warn)' : 'var(--accent-bright)',
-                        fontWeight: 600,
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {online ? `${memPct.toFixed(0)}%` : '—'}
-                    </span>
+                    <RailReading color={level.mem === 'good' ? undefined : LEVEL_COLOR[level.mem]}>
+                      {online ? `${memPct.toFixed(1)}%` : '—'}
+                    </RailReading>
                   }
                 >
-                  <div style={{ padding: '8px 12px 12px' }}>
-                    <AreaChart
-                      data={buckets.ram}
-                      height={120}
-                      times={bucketTimes}
-                      formatValue={formatPctValue}
-                      yMax={100}
-                      threshold={80}
-                    />
-                  </div>
+                  <AreaChart
+                    data={buckets.ram}
+                    height={140}
+                    times={bucketTimes}
+                    xLabels={xLabels}
+                    formatValue={formatPctValue}
+                    yMax={100}
+                    threshold={80}
+                  />
                 </CardFrame>
                 <CardFrame
                   title={`Net · ${windowSpec.label}`}
-                  code="C · 06"
+                  code="C · 07"
                   action={
                     online ? (
-                      <span
-                        style={{
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: contentFs(10),
-                          color: 'var(--accent-bright)',
-                          fontWeight: 600,
-                          fontVariantNumeric: 'tabular-nums',
-                        }}
-                      >
-                        ↓ {formatBps(record?.network_rx ?? 0)}
+                      <span style={{ display: 'inline-flex', gap: 10 }}>
+                        <RailReading>↑ {formatBps(record?.network_tx ?? 0)}</RailReading>
+                        <RailReading color="var(--signal-good)">
+                          ↓ {formatBps(record?.network_rx ?? 0)}
+                        </RailReading>
                       </span>
                     ) : null
                   }
                 >
-                  <div style={{ padding: '8px 12px 12px' }}>
-                    <AreaChart
-                      data={buckets.netIn}
-                      height={120}
-                      color="var(--signal-info)"
-                      times={bucketTimes}
-                      formatValue={(v) => formatBps(v)}
-                      formatY={formatBytesAxis}
-                      yMax={Math.max(1, ...buckets.netIn) * 1.2 || 1}
-                    />
-                  </div>
+                  <DualSeriesChart
+                    height={140}
+                    series={[
+                      { data: buckets.netOut, label: '↑ TX', color: 'var(--accent-bright)', formatGradId: 'hub-tx' },
+                      { data: buckets.netIn, label: '↓ RX', color: 'var(--signal-good)', formatGradId: 'hub-rx' },
+                    ]}
+                    times={bucketTimes}
+                    xLabels={xLabels}
+                    yMax={Math.max(1024, ...buckets.netIn, ...buckets.netOut) * 1.2}
+                  />
                 </CardFrame>
                 <CardFrame
                   title={`Latency · ${windowSpec.label}`}
-                  code="C · 07"
+                  code="C · 08"
                   action={
                     online && record?.ping != null ? (
-                      <span
-                        style={{
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: contentFs(11),
-                          color: 'var(--accent-bright)',
-                          fontWeight: 600,
-                          fontVariantNumeric: 'tabular-nums',
-                        }}
-                      >
-                        {record.ping.toFixed(0)}ms
-                      </span>
+                      <RailReading>{record.ping.toFixed(0)} ms</RailReading>
                     ) : null
                   }
                 >
-                  <div style={{ padding: '8px 12px 12px' }}>
-                    {pingSeries.length > 0 ? (
-                      <PingChart series={pingSeries} height={120} times={bucketTimes} />
-                    ) : (
-                      <div
-                        style={{
-                          height: 120,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          color: 'var(--fg-3)',
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: contentFs(10),
-                          letterSpacing: '0.16em',
-                        }}
-                      >
-                        NO PING DATA
-                      </div>
-                    )}
-                  </div>
+                  {pingSeries.length > 0 ? (
+                    <PingChart
+                      series={pingSeries}
+                      height={140}
+                      times={bucketTimes}
+                      xLabels={xLabels}
+                    />
+                  ) : (
+                    <EmptyNote height={140}>NO PING DATA</EmptyNote>
+                  )}
                 </CardFrame>
               </div>
 
-              {/* Geographic Position — 用 iframe 嵌入 ./map.html?embed=1
-                  这样 index.html 完全不背地图代码体积,真地图直接走外置入口。
-                  iframe 上盖一个透明 <a>,把整块卡片变成跳转入口(也防止 iframe
-                  内部 React 抢点击)。 */}
-              <CardFrame title="Geographic Position" code="GEO · 08">
-                <div style={{ position: 'relative' }}>
-                  <iframe
-                    src="./map.html?embed=1"
-                    title="Geographic Position Preview"
-                    loading="lazy"
-                    style={{
-                      display: 'block',
-                      width: '100%',
-                      // natural-earth viewBox 是 2:1;略微压扁(2.4:1)让卡片
-                      // 不至于太高,SVG preserveAspectRatio=meet 会自动等比
-                      // 缩放并居中,两侧/上下少量留白可以接受。
-                      aspectRatio: '2.4 / 1',
-                      maxHeight: 320,
-                      border: 'none',
-                      background: 'var(--bg-1)',
-                    }}
-                  />
-                  {/* 透明蒙层:接管所有点击 → 跳完整 map 页 */}
+              {/* The map lives in its own document, so index.html doesn't carry its
+                  code. The preview takes no input: a click opens the full map. */}
+              <CardFrame
+                title="Geographic Position"
+                code="GEO · 09"
+                inset
+                style={{ flex: 1 }}
+                action={
+                  <a href="./map.html" className="rail-btn">
+                    OPEN MAP →
+                  </a>
+                }
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
                   <a
                     href="./map.html"
-                    title="跳转到完整地图视图"
+                    title="打开完整地图"
                     style={{
-                      position: 'absolute',
-                      inset: 0,
-                      display: 'flex',
-                      alignItems: 'flex-end',
-                      justifyContent: 'flex-end',
-                      padding: 10,
-                      // 透明但接收点击;hover 时浮出 OPEN FULL MAP 提示
-                      cursor: 'pointer',
-                      textDecoration: 'none',
+                      position: 'relative',
+                      flex: '1 0 auto',
+                      aspectRatio: layoutMode === 'wide' ? '1000 / 360' : '1000 / 430',
                     }}
                   >
-                    <span
+                    <iframe
+                      key={uuid}
+                      src={`./map.html?embed=1&uuid=${encodeURIComponent(uuid)}`}
+                      title="Geographic Position Preview"
+                      loading="lazy"
+                      tabIndex={-1}
                       style={{
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: contentFs(10),
-                        color: 'var(--accent-bright)',
-                        letterSpacing: '0.16em',
-                        textTransform: 'uppercase',
-                        fontWeight: 600,
-                        background: 'var(--bg-0)',
-                        border: '1px solid var(--edge-mid)',
-                        padding: '4px 8px',
-                        boxShadow: 'inset 0 1px 0 var(--edge-bright)',
+                        position: 'absolute',
+                        inset: 0,
+                        width: '100%',
+                        height: '100%',
+                        border: 'none',
+                        background: 'var(--bg-1)',
+                        pointerEvents: 'none',
                       }}
-                    >
-                      OPEN FULL MAP →
-                    </span>
+                    />
                   </a>
-                </div>
-                <div
-                  style={{
-                    padding: '8px 12px',
-                    borderTop: '1px solid var(--edge-engrave)',
-                  }}
-                >
-                  <Etch>
-                    {node.region ?? '—'} ·{' '}
-                    {labels.raw.find((l) => /[A-Z]{2}/.test(l.value))?.value ?? 'UNMAPPED'}
-                  </Etch>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      padding: '9px 14px',
+                      borderTop: '1px solid var(--edge-engrave)',
+                    }}
+                  >
+                    <Etch>{[iso ?? node.region, city].filter(Boolean).join(' · ') || 'UNMAPPED'}</Etch>
+                    <Etch>{lonLat ? formatLonLat(lonLat) : 'NO COORDINATES'}</Etch>
+                  </div>
                 </div>
               </CardFrame>
             </div>
 
-            {/* ── COL 3: alerts + heartbeat + latency targets (only in wide mode) ── */}
             {layoutMode === 'wide' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <CardFrame
-                  title="Alert Center"
-                  code="ALT · 09"
-                  action={
-                    <StatusBadge
-                      status={online ? 'good' : 'bad'}
-                      label={online ? 'OK' : 'OFFLINE'}
-                    />
-                  }
-                >
-                  <AlertCounts {...alertCounts} />
-                  <AlertsList alerts={alerts} />
-                </CardFrame>
-
-                <CardFrame title="Heartbeat · 7d" code="HRT · 10">
-                  <div style={{ padding: 12 }}>
-                    <HeartbeatStrip cells={heartbeatCells} />
-                  </div>
-                </CardFrame>
-
-                <CardFrame title="Ping Targets" code="LAT · 11">
-                  <div style={{ padding: 12 }}>
-                    <TargetLatencyList targets={targetSummaries} />
-                  </div>
-                </CardFrame>
+              <div style={column}>
+                {alertCenter}
+                {quality}
+                {connections}
               </div>
             )}
           </div>
 
-          {/* mid/narrow: right group sinks below as its own row.
-              mid → 3-card horizontal strip; narrow → single stacked column. */}
-          {layoutMode !== 'wide' && (
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns:
-                  layoutMode === 'mid' ? 'repeat(3, minmax(0, 1fr))' : '1fr',
-                gap: 14,
-                alignItems: 'flex-start',
-              }}
-            >
-              <CardFrame
-                title="Alert Center"
-                code="ALT · 09"
-                action={
-                  <StatusBadge
-                    status={online ? 'good' : 'bad'}
-                    label={online ? 'OK' : 'OFFLINE'}
-                  />
-                }
-              >
-                <AlertCounts {...alertCounts} />
-                <AlertsList alerts={alerts} />
-              </CardFrame>
-
-              <CardFrame title="Heartbeat · 7d" code="HRT · 10">
-                <div style={{ padding: 12 }}>
-                  <HeartbeatStrip cells={heartbeatCells} />
-                </div>
-              </CardFrame>
-
-              <CardFrame title="Ping Targets" code="LAT · 11">
-                <div style={{ padding: 12 }}>
-                  <TargetLatencyList targets={targetSummaries} />
-                </div>
-              </CardFrame>
-
-              {/* Metric-store telemetry (Komari 1.2.6+). Both panels hide
-                  themselves on older backends and on nodes that never report
-                  the data, so nothing renders an empty shell. */}
-              {telemetry.supported && telemetry.quality.length > 0 && (
-                <NetworkQualityPanel
-                  stats={telemetry.quality}
-                  code="NET · 12"
-                  windowLabel={windowSpec.label}
-                />
-              )}
-
-              {telemetry.supported && telemetry.tcp.length > 0 && (
-                <ConnectionsPanel
-                  tcp={telemetry.tcp}
-                  udp={telemetry.udp}
-                  proc={telemetry.proc}
-                  tcpNow={telemetry.tcpNow}
-                  udpNow={telemetry.udpNow}
-                  procNow={telemetry.procNow}
-                  tcpMean={telemetry.tcpMean}
-                  code="CON · 13"
-                  windowLabel={windowSpec.label}
-                />
-              )}
+          {layoutMode !== 'wide' && (quality || connections) && (
+            <div style={stack}>
+              {quality}
+              {connections}
             </div>
           )}
 

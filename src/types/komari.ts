@@ -23,6 +23,7 @@ export interface KomariNode {
   mem_total?: number
   disk_total?: number
   arch?: string
+  kernel_version?: string
   ip?: string
   region?: string
   group?: string

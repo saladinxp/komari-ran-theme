@@ -20,6 +20,8 @@ export interface HeroStat {
 
 interface Props {
   stats: HeroStat[]
+  /** Sparklines run the full width of their cell instead of a fixed 180px. */
+  wideSpark?: boolean
 }
 
 /**
@@ -39,7 +41,7 @@ interface Props {
  * and a bottom hairline is added between rows when wrapping so the
  * precision-card look survives column changes.
  */
-export function HeroStats({ stats }: Props) {
+export function HeroStats({ stats, wideSpark = false }: Props) {
   const isMobile = useIsMobile()
   const isNarrow = useIsNarrow()
 
@@ -85,8 +87,7 @@ export function HeroStats({ stats }: Props) {
               gridTemplateColumns: sideBySide ? 'auto minmax(0, 1fr)' : undefined,
               flexDirection: sideBySide ? undefined : 'column',
               alignItems: sideBySide ? 'center' : undefined,
-              columnGap: sideBySide ? 14 : undefined,
-              gap: sideBySide ? undefined : 6,
+              gap: sideBySide ? '0 14px' : 6,
               minWidth: 0,
             }}
           >
@@ -146,11 +147,11 @@ export function HeroStats({ stats }: Props) {
               <Sparkline
                 data={s.spark}
                 width={isMobile ? 140 : 180}
-                height={sideBySide ? 36 : 22}
+                height={sideBySide ? 36 : wideSpark ? 30 : 22}
                 color={s.sparkColor ?? 'var(--accent)'}
                 fillOpacity={0.15}
                 thickness={1.2}
-                responsive={sideBySide}
+                responsive={sideBySide || wideSpark}
               />
             )}
             {/* In side-by-side mode the serial code is hidden in the header

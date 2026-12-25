@@ -179,20 +179,6 @@ function computeDaysLeft(iso?: string): number | undefined {
   return Math.ceil((t - Date.now()) / 86400000)
 }
 
-/** Format an ISO/string expiry date as "MM-DD" or "YYYY-MM-DD" depending on year. */
-export function fmtExpiry(iso?: string): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (!Number.isFinite(d.getTime())) return '—'
-  const now = new Date()
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  if (d.getFullYear() !== now.getFullYear()) {
-    return `${d.getFullYear()}-${mm}-${dd}`
-  }
-  return `${mm}-${dd}`
-}
-
 /**
  * Reconstruct the past 12 months of committed monthly cost.
  *
@@ -213,8 +199,6 @@ export interface MonthlyCostPoint {
   total: number
   label: string
 }
-
-const MONTH_LETTERS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D']
 
 export function reconstructMonthlyCosts<T>(
   rows: T[],
@@ -253,7 +237,7 @@ export function reconstructMonthlyCosts<T>(
       month: d.getMonth(),
       year: d.getFullYear(),
       total,
-      label: MONTH_LETTERS[d.getMonth()],
+      label: `${d.getMonth() + 1}月`,
     })
   }
   return points
