@@ -5,7 +5,7 @@
  * Components import from '@/hooks/v2' as a single entrypoint.
  */
 
-export { useAggregateStats, isRecordDegraded } from './useAggregateStats'
+export { useAggregateStats, isRecordDegraded, nodeStatus } from './useAggregateStats'
 export type { AggregateStats, UseAggregateStatsOptions } from './useAggregateStats'
 
 export { useClusterHealth, gradeFor } from './useClusterHealth'
@@ -37,12 +37,3 @@ export type {
   AlertSummary,
   UseAlertSummaryOptions,
 } from './useAlertSummary'
-
-export { useAlertHistory } from './useAlertHistory'
-export type { UseAlertHistoryOptions } from './useAlertHistory'
-
-export { useMetricHistory } from './useMetricHistory'
-export type {
-  MetricHistoryResult,
-  UseMetricHistoryOptions,
-} from './useMetricHistory'

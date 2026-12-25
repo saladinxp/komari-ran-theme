@@ -17,7 +17,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { contentFs } from '@/utils/fontScale'
+import { Segmented } from '@/components/atoms/Segmented'
 import { Etch } from '@/components/atoms/Etch'
 
 export type ViewVersion = 'v1' | 'v2'
@@ -94,69 +94,25 @@ export function useViewVersion(
 interface SwitcherProps {
   value: ViewVersion
   onChange: (v: ViewVersion) => void
-  /** Compact mode for tight Topbar fits */
-  size?: 'sm' | 'md'
 }
 
-/**
- * ViewVersionSwitcher — segmented [v1 | v2] toggle, matches the visual
- * language of the Segmented atom used for theme/view modes.
- */
-export function ViewVersionSwitcher({
-  value,
-  onChange,
-  size = 'sm',
-}: SwitcherProps) {
-  const fontSize = size === 'sm' ? 9 : 10
-  const padX = size === 'sm' ? 7 : 9
-  const padY = size === 'sm' ? 3 : 4
-
+/** ViewVersionSwitcher — segmented [v1 | v2] toggle in the Topbar. */
+export function ViewVersionSwitcher({ value, onChange }: SwitcherProps) {
   return (
     <div
       title={`Layout: ${value === 'v2' ? 'Modern dashboard' : 'Classic grid'}`}
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 5,
-      }}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
     >
       <Etch>LAYOUT</Etch>
-      <div
-        style={{
-          display: 'inline-flex',
-          background: 'var(--bg-inset)',
-          border: '1px solid var(--edge-engrave)',
-          borderRadius: 4,
-          padding: 1,
-          boxShadow: 'inset 0 1px 0 var(--edge-deep)',
-        }}
-      >
-        {(['v1', 'v2'] as ViewVersion[]).map((v) => {
-          const active = value === v
-          return (
-            <button
-              key={v}
-              type="button"
-              onClick={() => onChange(v)}
-              style={{
-                padding: `${padY}px ${padX}px`,
-                background: active ? 'var(--bg-2)' : 'transparent',
-                border: 'none',
-                borderRadius: 2,
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(fontSize),
-                letterSpacing: '0.14em',
-                color: active ? 'var(--accent-bright)' : 'var(--fg-3)',
-                fontWeight: active ? 500 : 400,
-                cursor: 'pointer',
-                boxShadow: active ? 'inset 0 1px 0 var(--bg-1)' : 'none',
-              }}
-            >
-              {v.toUpperCase()}
-            </button>
-          )
-        })}
-      </div>
+      <Segmented
+        size="sm"
+        value={value}
+        onChange={(v) => onChange(v as ViewVersion)}
+        options={[
+          { value: 'v1', label: 'v1' },
+          { value: 'v2', label: 'v2' },
+        ]}
+      />
     </div>
   )
 }

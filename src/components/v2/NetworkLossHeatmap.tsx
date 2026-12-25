@@ -18,7 +18,7 @@
  */
 
 import { useMemo } from 'react'
-import { geoNaturalEarth1, geoPath } from 'd3-geo'
+import { geoGraticule10, geoNaturalEarth1, geoPath } from 'd3-geo'
 import { feature } from 'topojson-client'
 import type { Topology } from 'topojson-specification'
 import type { FeatureCollection, Geometry, GeoJsonProperties } from 'geojson'
@@ -26,8 +26,7 @@ import topo from 'world-atlas/land-110m.json'
 
 import type { KomariNode, KomariRecord } from '@/types/komari'
 import { Etch } from '@/components/atoms/Etch'
-import { SerialPlate } from '@/components/atoms/SerialPlate'
-import { contentFs } from '@/utils/fontScale'
+import { CardFrame } from '@/components/panels/CardFrame'
 import { nodeToLonLat } from '@/utils/cities'
 
 // Coastlines only: at this size country borders are sub-pixel, and the land file
@@ -37,11 +36,21 @@ const LAND = feature(
   (topo as unknown as Topology).objects.land,
 ) as FeatureCollection<Geometry, GeoJsonProperties>
 
+const GRATICULE = geoGraticule10()
+
+const SCALE = [
+  { color: 'var(--signal-good)', label: '<0.1%' },
+  { color: '#a0b03a', label: '0.1–0.5' },
+  { color: 'var(--signal-warn)', label: '0.5–1' },
+  { color: '#d97a3a', label: '1–2' },
+  { color: 'var(--signal-bad)', label: '>2%' },
+]
+
 interface Props {
   nodes: KomariNode[]
   records: Record<string, KomariRecord>
   title?: string
-  serial?: string
+  code?: string
 }
 
 interface Bubble {
@@ -65,28 +74,56 @@ function colorForLoss(loss: number, online: boolean): string {
 }
 
 function sizeForLoss(loss: number, online: boolean): number {
-  if (!online) return 7
-  if (loss > 2) return 9
-  if (loss > 1) return 7.5
-  if (loss > 0.5) return 6.5
-  return 5.5
+  if (!online || loss > 2) return 5.5
+  if (loss > 0.5) return 4.5
+  return 3.5
 }
 
 export function NetworkLossHeatmap({
   nodes,
   records,
-  title = 'NETWORK HEATMAP (LOSS %)',
-  serial = 'NH01',
+  title = 'Packet Loss Map',
+  code = 'L · 02',
 }: Props) {
   const width = 760
-  const height = 380
+  const height = 340
 
   // Natural Earth projection — fitted to the SVG canvas
   const projection = useMemo(
-    () => geoNaturalEarth1().fitSize([width, height], { type: 'Sphere' }),
+    () => geoNaturalEarth1().fitWidth(width, { type: 'Sphere' }),
     [width, height],
   )
   const path = useMemo(() => geoPath(projection), [projection])
+
+  // The page re-renders every second; the geography does not change.
+  const base = useMemo(
+    () => (
+      <>
+        <path
+          d={path(GRATICULE) ?? undefined}
+          fill="none"
+          stroke="var(--map-graticule)"
+          strokeWidth={0.6}
+        />
+        <path
+          d={path({ type: 'Sphere' }) ?? undefined}
+          fill="none"
+          stroke="var(--grid-line-strong)"
+          strokeWidth={0.8}
+        />
+        {LAND.features.map((c, i) => (
+          <path
+            key={i}
+            d={path(c) ?? undefined}
+            fill="var(--map-land)"
+            stroke="var(--map-border)"
+            strokeWidth={0.5}
+          />
+        ))}
+      </>
+    ),
+    [path],
+  )
 
   const bubbles: Bubble[] = useMemo(() => {
     const out: Bubble[] = []
@@ -116,175 +153,80 @@ export function NetworkLossHeatmap({
   }, [nodes, records, projection])
 
   return (
-    <div
-      className="precision-card"
-      style={{
-        padding: '14px 18px',
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-      }}
+    <CardFrame
+      title={title}
+      code={code}
+      inset
+      style={{ height: '100%' }}
+      action={
+        <a href="#/map" style={{ textDecoration: 'none' }}>
+          <Etch>Geo Map →</Etch>
+        </a>
+      }
     >
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: 10,
-        }}
-      >
-        <Etch>{title}</Etch>
-        <SerialPlate>{serial}</SerialPlate>
-      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <svg
+          viewBox={`0 6 ${width} ${height}`}
+          preserveAspectRatio="xMidYMid meet"
+          style={{ width: '100%', height: 'auto', display: 'block', flex: 1, padding: '8px 8px 4px' }}
+        >
+          {base}
 
-      <div
-        style={{
-          display: 'flex',
-          gap: 14,
-          alignItems: 'flex-start',
-          flex: 1,
-        }}
-      >
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <svg
-            viewBox={`0 0 ${width} ${height}`}
-            preserveAspectRatio="xMidYMid meet"
-            style={{
-              width: '100%',
-              height: 'auto',
-              display: 'block',
-              background: 'var(--bg-1)',
-              borderRadius: 2,
-            }}
-          >
-            {/* Coastlines */}
-            {LAND.features.map((c, i) => (
-              <path
-                key={i}
-                d={path(c) ?? undefined}
-                fill="var(--bg-inset)"
-                stroke="var(--edge-engrave)"
-                strokeWidth={0.5}
+          {bubbles.map((b) => (
+            <g key={b.uuid}>
+              <circle
+                cx={b.cx}
+                cy={b.cy}
+                r={b.size + 4}
+                fill="none"
+                stroke={b.color}
+                strokeWidth={0.8}
+                opacity={0.55}
               />
-            ))}
+              <circle cx={b.cx} cy={b.cy} r={b.size} fill={b.color}>
+                <title>
+                  {b.name} · {b.online ? `loss ${b.loss.toFixed(2)}%` : 'offline'}
+                </title>
+              </circle>
+            </g>
+          ))}
 
-            {/* Node bubbles */}
-            {bubbles.map((b) => (
-              <g key={b.uuid}>
-                <circle
-                  cx={b.cx}
-                  cy={b.cy}
-                  r={b.size + 3}
-                  fill={b.color}
-                  opacity={0.18}
-                />
-                <circle
-                  cx={b.cx}
-                  cy={b.cy}
-                  r={b.size}
-                  fill={b.color}
-                  fillOpacity={0.8}
-                  stroke={b.color}
-                  strokeWidth={0.8}
-                >
-                  <title>
-                    {b.name} · loss {b.loss.toFixed(2)}%
-                    {!b.online ? ' (offline)' : ''}
-                  </title>
-                </circle>
-              </g>
-            ))}
+          {bubbles.length === 0 && (
+            <text
+              x={width / 2}
+              y={height / 2}
+              textAnchor="middle"
+              fontFamily="var(--font-mono)"
+              fontSize={13}
+              fill="var(--fg-3)"
+              letterSpacing="0.1em"
+            >
+              no node coordinates available
+            </text>
+          )}
+        </svg>
 
-            {bubbles.length === 0 && (
-              <text
-                x={width / 2}
-                y={height / 2}
-                textAnchor="middle"
-                fontFamily="var(--font-mono)"
-                fontSize={13}
-                fill="var(--fg-3)"
-                letterSpacing="0.1em"
-              >
-                no node coordinates available
-              </text>
-            )}
-          </svg>
-        </div>
-
-        {/* Legend */}
+        {/* Scale */}
         <div
           style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 7,
-            paddingLeft: 10,
-            borderLeft: '1px solid var(--edge-engrave)',
-            minWidth: 110,
-            flexShrink: 0,
+            display: 'grid',
+            gridTemplateColumns: `repeat(${SCALE.length}, 1fr)`,
+            gap: 3,
+            padding: '8px 14px 10px',
+            borderTop: '1px solid var(--edge-engrave)',
+            boxShadow: '0 1px 0 var(--edge-mid) inset',
           }}
         >
-          {(
-            [
-              { color: 'var(--signal-good)', label: '< 0.1%' },
-              { color: '#a0b03a', label: '0.1% – 0.5%' },
-              { color: 'var(--signal-warn)', label: '0.5% – 1%' },
-              { color: '#d97a3a', label: '1% – 2%' },
-              { color: 'var(--signal-bad)', label: '> 2%' },
-            ] as const
-          ).map((row) => (
-            <div
-              key={row.label}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 7,
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(10),
-                color: 'var(--fg-1)',
-                letterSpacing: '0.04em',
-              }}
-            >
-              <span
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: '50%',
-                  background: row.color,
-                  flexShrink: 0,
-                }}
-              />
-              {row.label}
+          {SCALE.map((row) => (
+            <div key={row.label} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ height: 3, background: row.color, borderRadius: 0.5 }} />
+              <Etch size={8} color="var(--fg-3)" style={{ letterSpacing: '0.04em', whiteSpace: 'nowrap' }}>
+                {row.label}
+              </Etch>
             </div>
           ))}
-          <div style={{ marginTop: 'auto', paddingTop: 10 }}>
-            <a
-              href="#/map"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(10),
-                letterSpacing: '0.02em',
-                color: 'var(--fg-2)',
-                textDecoration: 'none',
-                transition: 'color 0.12s ease',
-              }}
-              onMouseEnter={(e) =>
-                ((e.currentTarget as HTMLAnchorElement).style.color =
-                  'var(--accent-bright)')
-              }
-              onMouseLeave={(e) =>
-                ((e.currentTarget as HTMLAnchorElement).style.color =
-                  'var(--fg-2)')
-              }
-            >
-              <span>View Geo Map</span>
-              <span style={{ fontSize: contentFs(11) }}>→</span>
-            </a>
-          </div>
         </div>
       </div>
-    </div>
+    </CardFrame>
   )
 }

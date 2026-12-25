@@ -96,6 +96,8 @@ function Sparkline_({
         strokeWidth={thickness}
         strokeLinecap="round"
         strokeLinejoin="round"
+        // Stretching the viewBox would otherwise stretch the stroke with it.
+        vectorEffect={responsive ? 'non-scaling-stroke' : undefined}
       />
     </svg>
   )

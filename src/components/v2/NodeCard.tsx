@@ -16,6 +16,7 @@ import { memo } from 'react'
 
 import { useCallback } from 'react'
 import type { KomariNode, KomariRecord } from '@/types/komari'
+import { nodeStatus } from '@/hooks/v2'
 import type { NodeCardStyle } from './CardStyleSwitcher'
 import { NodeCardClassic } from './NodeCardClassic'
 import { NodeCardCompactV2 } from './NodeCardCompactV2'
@@ -34,6 +35,8 @@ interface Props {
   pingStats?: { avg?: number; loss: number; taskName?: string }
   onClick?: (uuid: string) => void
   selected?: boolean
+  /** Keep room for the quota bar even without a threshold */
+  quotaSlot?: boolean
 }
 
 function NodeCard_({
@@ -48,6 +51,7 @@ function NodeCard_({
   pingStats,
   onClick,
   selected,
+  quotaSlot,
 }: Props) {
   const handleClick = useCallback(() => {
     if (onClick) onClick(node.uuid)
@@ -61,6 +65,7 @@ function NodeCard_({
         netSpark={netSpark}
         onClick={onClick}
         selected={selected}
+        quotaSlot={quotaSlot}
       />
     )
   }
@@ -84,8 +89,8 @@ function NodeCard_({
       style={{
         cursor: onClick ? 'pointer' : 'default',
         outline: selected ? '1px solid var(--accent)' : 'none',
-        outlineOffset: selected ? -1 : 0,
-        borderRadius: 4,
+        outlineOffset: 0,
+        borderRadius: 'var(--radius-md)',
       }}
     >
       <NodeCardClassic
@@ -96,6 +101,8 @@ function NodeCard_({
         pingSpark={pingSpark}
         pingLoss={pingLoss}
         pingStats={pingStats}
+        status={nodeStatus(record)}
+        quotaSlot={quotaSlot}
       />
     </div>
   )

@@ -8,99 +8,107 @@
  *   ╰───╯   ...
  *
  * Geometry: each slice is rendered as a stroked SVG arc using
- * stroke-dasharray. Stroke caps are butt (default) so adjacent slices butt
- * up cleanly with no rounding at boundaries.
+ * stroke-dasharray, inside a ring of bezel ticks.
  */
 
 import type { RegionSlice } from '@/hooks/v2'
 import { Etch } from '@/components/atoms/Etch'
-import { SerialPlate } from '@/components/atoms/SerialPlate'
+import { Numeric } from '@/components/atoms/Numeric'
+import { CardFrame } from '@/components/panels/CardFrame'
 import { contentFs } from '@/utils/fontScale'
-import { useIsMobile } from '@/hooks/useMediaQuery'
 
 interface Props {
   slices: RegionSlice[]
-  /** Header title (default "REGION DISTRIBUTION") */
   title?: string
-  /** Serial code (default "R01") */
-  serial?: string
-  /** Donut size in px (default 120) */
+  /** Plate next to the title; defaults to the region count */
+  code?: string
+  /** Dial size in px */
   size?: number
 }
 
 export function RegionDistributionDonut({
   slices,
-  title = 'REGION DISTRIBUTION',
-  serial = 'R01',
-  size = 120,
+  title = 'Regions',
+  code,
+  size = 140,
 }: Props) {
-  const isMobile = useIsMobile()
   const total = slices.reduce((s, x) => s + x.count, 0)
 
-  const thickness = 14
-  const r = (size - thickness) / 2
+  const thickness = 9
+  const mid = size / 2
+  const r = mid - 9 - thickness / 2
   const c = 2 * Math.PI * r
+  const GAP = 1.5
 
-  // Pre-compute dash offsets so slices butt against each other in order.
+  // Slices in order, a hair of track showing between neighbours.
   let cumulative = 0
   const segments = slices.map((slc) => {
-    const length = slc.ratio * c
+    const length = Math.max(0.5, slc.ratio * c - (slices.length > 1 ? GAP : 0))
     const offset = -cumulative
-    cumulative += length
+    cumulative += slc.ratio * c
     return { ...slc, length, offset }
   })
 
   return (
-    <div className="precision-card" style={{ padding: '14px 18px' }}>
+    <CardFrame title={title} code={code ?? `R · ${String(slices.length).padStart(2, '0')}`} style={{ height: '100%' }}>
       <div
         style={{
           display: 'flex',
-          justifyContent: 'space-between',
+          flexDirection: 'column',
           alignItems: 'center',
-          marginBottom: 12,
+          justifyContent: 'space-evenly',
+          gap: 14,
+          height: '100%',
         }}
       >
-        <Etch>{title}</Etch>
-        <SerialPlate>{serial}</SerialPlate>
-      </div>
-
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: isMobile ? 'column' : 'row',
-          alignItems: 'center',
-          gap: isMobile ? 12 : 14,
-        }}
-      >
-        {/* Donut */}
+        {/* Dial */}
         <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
           <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-            {/* Track */}
+            {/* Bezel ticks, longer every quarter */}
+            {Array.from({ length: 60 }, (_, i) => (
+              <line
+                key={i}
+                x1={mid}
+                x2={mid}
+                y1={1}
+                y2={i % 15 === 0 ? 5 : 3}
+                stroke="var(--fg-3)"
+                strokeWidth={0.75}
+                opacity={i % 5 === 0 ? 0.9 : 0.4}
+                transform={`rotate(${i * 6} ${mid} ${mid})`}
+              />
+            ))}
             <circle
-              cx={size / 2}
-              cy={size / 2}
+              cx={mid}
+              cy={mid}
               r={r}
               fill="none"
               stroke="var(--bg-inset)"
-              strokeWidth={thickness}
+              strokeWidth={thickness + 2}
             />
-            {/* Slices */}
             {segments.map((seg, i) => (
               <circle
                 key={seg.name + i}
-                cx={size / 2}
-                cy={size / 2}
+                cx={mid}
+                cy={mid}
                 r={r}
                 fill="none"
                 stroke={seg.color}
                 strokeWidth={thickness}
                 strokeDasharray={`${seg.length} ${c - seg.length}`}
                 strokeDashoffset={seg.offset}
-                transform={`rotate(-90 ${size / 2} ${size / 2})`}
+                transform={`rotate(-90 ${mid} ${mid})`}
               />
             ))}
+            <circle
+              cx={mid}
+              cy={mid}
+              r={r - thickness / 2 - 4}
+              fill="none"
+              stroke="var(--grid-line-strong)"
+              strokeWidth={1}
+            />
           </svg>
-          {/* Center */}
           <div
             style={{
               position: 'absolute',
@@ -109,66 +117,39 @@ export function RegionDistributionDonut({
               flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: 1,
+              gap: 2,
             }}
           >
-            <span
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontVariantNumeric: 'tabular-nums',
-                fontSize: contentFs(28),
-                fontWeight: 500,
-                color: 'var(--fg-0)',
-                letterSpacing: '-0.02em',
-                lineHeight: 1,
-              }}
-            >
-              {total}
-            </span>
-            <span
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(8.5),
-                letterSpacing: '0.14em',
-                color: 'var(--fg-3)',
-              }}
-            >
-              NODES
-            </span>
+            <Numeric value={total} size={24} weight={500} />
+            <Etch size={8}>Nodes</Etch>
           </div>
         </div>
 
         {/* Legend */}
         <div
           style={{
-            flex: 1,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 5,
+            display: 'grid',
+            // As many columns as fit, so a long list doesn't stretch the panel.
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 120px), 1fr))',
+            columnGap: 18,
             minWidth: 0,
-            width: isMobile ? '100%' : 'auto',
+            width: '100%',
           }}
         >
           {segments.map((seg) => (
             <div
               key={seg.name}
+              className="mono tnum"
               style={{
                 display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                fontFamily: 'var(--font-mono)',
+                alignItems: 'baseline',
+                gap: 7,
+                padding: '4px 0',
+                borderBottom: '1px solid var(--edge-engrave)',
                 fontSize: contentFs(11),
               }}
             >
-              <span
-                style={{
-                  width: 9,
-                  height: 9,
-                  background: seg.color,
-                  borderRadius: 1,
-                  flexShrink: 0,
-                }}
-              />
+              <span style={{ width: 7, height: 7, background: seg.color, borderRadius: 1, flexShrink: 0 }} />
               <span
                 style={{
                   flex: 1,
@@ -180,42 +161,15 @@ export function RegionDistributionDonut({
               >
                 {seg.name}
               </span>
-              <span
-                style={{
-                  color: 'var(--fg-0)',
-                  fontWeight: 500,
-                  fontVariantNumeric: 'tabular-nums',
-                  minWidth: 16,
-                  textAlign: 'right',
-                }}
-              >
-                {seg.count}
-              </span>
-              <span
-                style={{
-                  color: 'var(--fg-3)',
-                  fontSize: contentFs(10),
-                  minWidth: 44,
-                  textAlign: 'right',
-                }}
-              >
-                ({(seg.ratio * 100).toFixed(1)}%)
+              <span style={{ color: 'var(--fg-0)', fontWeight: 500 }}>{seg.count}</span>
+              <span style={{ color: 'var(--fg-3)', fontSize: contentFs(9), minWidth: 30, textAlign: 'right' }}>
+                {(seg.ratio * 100).toFixed(1)}%
               </span>
             </div>
           ))}
-          {slices.length === 0 && (
-            <div
-              style={{
-                color: 'var(--fg-3)',
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(11),
-              }}
-            >
-              No region data
-            </div>
-          )}
+          {slices.length === 0 && <Etch color="var(--fg-3)">No region data</Etch>}
         </div>
       </div>
-    </div>
+    </CardFrame>
   )
 }

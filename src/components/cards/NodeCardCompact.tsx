@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import { Etch } from '@/components/atoms/Etch'
 import { StatusDot } from '@/components/atoms/StatusDot'
+import { BlockMeter } from '@/components/atoms/BlockMeter'
 import { Sparkline } from '@/components/charts/Sparkline'
 import { TrafficBar } from '@/components/atoms/TrafficBar'
 import type { KomariNode, KomariRecord, NodeStatus } from '@/types/komari'
@@ -18,6 +19,10 @@ interface Props {
   pingLoss?: number[]
   /** Derived ping summary from history (Komari WS frame doesn't carry ping/loss). */
   pingStats?: { avg?: number; loss: number; taskName?: string }
+  /** Overrides the card's own v1 status rule. */
+  status?: NodeStatus
+  /** Keep room for the quota bar even without a threshold */
+  quotaSlot?: boolean
 }
 
 const COLOR_BY_STATUS: Record<NodeStatus, string> = {
@@ -30,29 +35,6 @@ function deriveStatus(r?: KomariRecord): NodeStatus {
   if (!r || r.online === false) return 'bad'
   if ((r.cpu ?? 0) > 80 || (r.loss ?? 0) > 5) return 'warn'
   return 'good'
-}
-
-/** Block meter — segmented bar with subtle glow on filled blocks. */
-function BlockMeter({ value, blocks = 20, color = 'var(--accent)' }: { value: number; blocks?: number; color?: string }) {
-  const filled = Math.round((Math.max(0, Math.min(100, value)) / 100) * blocks)
-  return (
-    <div style={{ display: 'flex', gap: 1.5 }}>
-      {Array.from({ length: blocks }).map((_, i) => (
-        <div
-          key={i}
-          style={{
-            flex: 1,
-            height: 6,
-            background: i < filled ? color : 'var(--bg-inset)',
-            border: '1px solid var(--edge-engrave)',
-            borderRadius: 1,
-            boxShadow: i < filled ? `0 0 3px ${color}` : 'none',
-            opacity: i < filled ? 0.95 : 0.6,
-          }}
-        />
-      ))}
-    </div>
-  )
 }
 
 function MetricCell({
@@ -90,13 +72,17 @@ function MetricCell({
           {sub}
         </span>
       )}
-      <BlockMeter value={percent ?? 0} color={color} />
+      {/* Same limit that marks a node DEGRADED, so the red bar shows the cause. */}
+      <BlockMeter
+        value={percent ?? 0}
+        color={(percent ?? 0) > 90 ? 'var(--signal-bad)' : color}
+      />
     </div>
   )
 }
 
-function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pingSpark = [], pingLoss = [], pingStats }: Props) {
-  const status = deriveStatus(record)
+function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pingSpark = [], pingLoss = [], pingStats, status: statusOverride, quotaSlot }: Props) {
+  const status = statusOverride ?? deriveStatus(record)
   const quota = computeTrafficQuota(node, record)
   const offline = status === 'bad'
   const statusColor = COLOR_BY_STATUS[status]
@@ -124,20 +110,19 @@ function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pin
         display: 'flex',
         flexDirection: 'column',
         gap: 9,
+        // Fill the grid row, so cards with and without a quota line up.
+        height: '100%',
         position: 'relative',
         overflow: 'hidden',
         opacity: offline ? 0.7 : 1,
       }}
     >
-      {/* Status hairline along the top bevel — brightest at centre. */}
-      <div
-        className="status-sweep"
-        style={{
-          background: `linear-gradient(90deg, transparent, var(--signal-${
-            status === 'good' ? 'good' : status === 'warn' ? 'warn' : 'bad'
-          }), transparent)`,
-        }}
-      />
+      {status !== 'good' && (
+        <div
+          className="status-sweep"
+          style={{ background: `linear-gradient(90deg, transparent, ${statusColor}, transparent)` }}
+        />
+      )}
 
       {/* header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
@@ -157,7 +142,7 @@ function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pin
             )}
             <span
               className="engraved"
-          style={{
+              style={{
                 fontSize: contentFs(13),
                 fontWeight: 600,
                 letterSpacing: '-0.01em',
@@ -188,7 +173,7 @@ function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pin
             </span>
           )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
           <StatusDot status={status} size={6} pulse={status === 'good'} />
           <Etch>{status === 'good' ? 'ONLINE' : status === 'warn' ? 'DEGRADED' : 'OFFLINE'}</Etch>
         </div>
@@ -259,7 +244,7 @@ function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pin
               {formatBps(record?.network_tx)}
             </span>
           </div>
-          <Sparkline data={netOutSpark} width={150} height={14} color="var(--accent)" thickness={1} />
+          <Sparkline data={netOutSpark} width={150} height={14} color="var(--accent)" thickness={1} responsive />
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
@@ -274,6 +259,7 @@ function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pin
             height={14}
             color="var(--signal-good)"
             thickness={1}
+            responsive
           />
         </div>
       </div>
@@ -290,12 +276,8 @@ function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pin
         </div>
       </div>
 
-      {/* traffic quota — only when the admin set a threshold (0 = unlimited) */}
-      {quota && (
-        <div style={{ paddingTop: 9, borderTop: '0.5px dashed var(--bg-3)' }}>
-          <TrafficBar quota={quota} variant="grid" />
-        </div>
-      )}
+      {/* traffic quota — when this node, or any node in the list, has a threshold */}
+      {(quota || quotaSlot) && <TrafficBar quota={quota} variant="grid" />}
 
       {/* ping + loss */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -350,24 +332,23 @@ function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pin
   )
 }
 
+const PING_SLOTS = 60
+
 /** Static ping bar — height encodes latency, color encodes packet-loss %. */
 function PingBar({ data, loss = [] }: { data: number[]; loss?: number[] }) {
-  if (!data || data.length === 0) {
-    return (
-      <div
-        style={{
-          height: 14,
-          background: 'var(--bg-inset)',
-          border: '1px solid var(--edge-engrave)',
-          borderRadius: 1,
-        }}
-      />
-    )
-  }
   const lossColor = (l: number): string =>
     l > 10 ? 'var(--signal-bad)' : l > 2 ? '#d68a3c' : l > 0 ? 'var(--signal-warn)' : 'var(--signal-good)'
+  // Always PING_SLOTS wide, so a node with little history gets a short run of
+  // fine bars at the right instead of a few wide blocks.
+  const blank = Math.max(0, PING_SLOTS - data.length)
   return (
     <div style={{ display: 'flex', gap: 1, alignItems: 'flex-end', height: 14 }}>
+      {Array.from({ length: blank }, (_, i) => (
+        <div
+          key={`blank${i}`}
+          style={{ flex: 1, height: 2, background: 'var(--bg-inset)', borderRadius: 0.5 }}
+        />
+      ))}
       {data.map((v, i) => {
         const rawLoss = loss[i]
         // -1 = no data (outside the node's real sample span). Render empty.

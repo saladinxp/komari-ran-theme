@@ -3,13 +3,12 @@ import { memo } from 'react'
  * NodeCardCompactV2 — dense node card for the v2 redesign.
  *
  * Compared to NodeCardCompact (Classic), this is:
- *   - SHORTER: ~140px tall vs ~280px (no HP bar, no per-metric block meters)
- *   - DENSER:  inline progress bars instead of segmented block meters
+ *   - SHORTER: about half the height, three gauges on one row
  *   - LESS BUSY: drops cumulative bytes, latency/loss table, pings bar
  *
  * Layout (compact ~330px wide):
  *   ┌──────────────────────────────────────────────────┐
- *   │ ● 深圳无忧佛山      [CN] [国内]     20ms  ▮▮▮  │  ← header
+ *   │ ● 深圳无忧佛山      [CN] [国内]     20ms  │  ← header
  *   │   Debian · 96c · 4G RAM · 200G SSD                │  ← subtitle
  *   │  CPU ▰▰▰▰▱▱▱▱▱▱ 14%  RAM ▰▰▰▱▱▱ 38%  DSK ▰▰▱▱ 16% │  ← 3 inline bars
  *   │  ↓ 12.8 Mbps  ↑ 8.6 Mbps        ╱╲╱╲╲╱╲╱╲╱      │  ← traffic + sparkline
@@ -23,6 +22,8 @@ import { memo } from 'react'
 
 import type { KomariNode, KomariRecord, NodeStatus } from '@/types/komari'
 import { Etch } from '@/components/atoms/Etch'
+import { StatusDot } from '@/components/atoms/StatusDot'
+import { BlockMeter } from '@/components/atoms/BlockMeter'
 import { Sparkline } from '@/components/charts/Sparkline'
 import { TrafficBar } from '@/components/atoms/TrafficBar'
 import {
@@ -33,6 +34,7 @@ import {
   resolveRamPercent,
 } from '@/utils/format'
 import { contentFs } from '@/utils/fontScale'
+import { nodeStatus } from '@/hooks/v2'
 import { computeTrafficQuota } from '@/utils/traffic'
 
 interface Props {
@@ -44,6 +46,8 @@ interface Props {
   onClick?: (uuid: string) => void
   /** True when this card is in a "selected/highlighted" state */
   selected?: boolean
+  /** Keep room for the quota bar even without a threshold */
+  quotaSlot?: boolean
 }
 
 const COLOR_BY_STATUS: Record<NodeStatus, string> = {
@@ -52,101 +56,28 @@ const COLOR_BY_STATUS: Record<NodeStatus, string> = {
   bad: 'var(--signal-bad)',
 }
 
-function deriveStatus(r?: KomariRecord): NodeStatus {
-  if (!r || r.online === false) return 'bad'
-  if ((r.cpu ?? 0) > 80 || (r.loss ?? 0) > 5) return 'warn'
-  return 'good'
-}
-
-/** Pick a fill color based on usage percent. */
-function pctColor(pct: number | undefined): string {
-  if (typeof pct !== 'number' || !Number.isFinite(pct)) return 'var(--accent)'
-  if (pct > 85) return 'var(--signal-bad)'
-  if (pct > 60) return 'var(--signal-warn)'
-  return 'var(--accent)'
-}
-
-/** Inline progress bar — used for CPU/MEM/DISK row. */
-function InlineProgress({
-  label,
-  pct,
-  color,
-}: {
-  label: string
-  pct: number | undefined
-  color?: string
-}) {
+/** Label, percent and a fine segmented gauge. */
+function MiniMeter({ label, pct, color }: { label: string; pct: number | undefined; color: string }) {
   const valid = typeof pct === 'number' && Number.isFinite(pct)
-  const fillColor = color ?? pctColor(pct)
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 2,
-        minWidth: 0,
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'baseline',
-          justifyContent: 'space-between',
-          gap: 4,
-        }}
-      >
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 4 }}>
+        <Etch>{label}</Etch>
         <span
-          style={{
-            fontFamily: 'var(--font-mono)',
-            fontSize: contentFs(9),
-            letterSpacing: '0.1em',
-            color: 'var(--fg-3)',
-          }}
+          className="mono tnum"
+          style={{ fontSize: contentFs(11), fontWeight: 500, color: 'var(--fg-0)' }}
         >
-          {label}
-        </span>
-        <span
-          style={{
-            fontFamily: 'var(--font-mono)',
-            fontVariantNumeric: 'tabular-nums',
-            fontSize: contentFs(11),
-            fontWeight: 500,
-            color: 'var(--fg-0)',
-          }}
-        >
-          {valid ? `${Math.round(pct)}%` : '—'}
+          {valid ? Math.round(pct) : '—'}
+          <span style={{ fontSize: contentFs(8.5), color: 'var(--fg-2)', marginLeft: 1 }}>%</span>
         </span>
       </div>
-      <div
-        style={{
-          height: 4,
-          background: 'var(--bg-inset)',
-          border: '1px solid var(--edge-engrave)',
-          borderRadius: 1,
-          position: 'relative',
-          overflow: 'hidden',
-          boxShadow: 'inset 0 1px 1px var(--edge-deep)',
-        }}
-      >
-        {valid && (
-          <div
-            style={{
-              position: 'absolute',
-              left: 0,
-              top: 0,
-              bottom: 0,
-              // scaleX, not width: this moves every second, and a transform stays
-              // on the compositor instead of forcing layout + paint.
-              width: '100%',
-              transform: `scaleX(${Math.min(100, Math.max(0, pct)) / 100})`,
-              transformOrigin: 'left',
-              background: fillColor,
-              boxShadow: `0 0 2px ${fillColor}`,
-              transition: 'transform 0.3s ease',
-            }}
-          />
-        )}
-      </div>
+      <BlockMeter
+        value={valid ? pct : 0}
+        blocks={14}
+        height={5}
+        gap={1}
+        color={valid && pct > 90 ? 'var(--signal-bad)' : color}
+      />
     </div>
   )
 }
@@ -185,9 +116,9 @@ function NodeCardCompactV2_({
   netSpark,
   onClick,
   selected,
+  quotaSlot,
 }: Props) {
-  const status = deriveStatus(record)
-  const dotColor = COLOR_BY_STATUS[status]
+  const status = nodeStatus(record)
   const isOnline = record?.online !== false
 
   const memPct = resolveRamPercent(record?.memory_used, record?.memory_total)
@@ -234,6 +165,7 @@ function NodeCardCompactV2_({
         display: 'flex',
         flexDirection: 'column',
         gap: 7,
+        height: '100%',
         cursor: onClick ? 'pointer' : 'default',
         opacity: isOnline ? 1 : 0.6,
         outline: selected ? '1px solid var(--accent)' : 'none',
@@ -242,17 +174,12 @@ function NodeCardCompactV2_({
         overflow: 'hidden',
       }}
     >
-      {/* A hairline of the node's own status colour along the top bevel —
-          brightest at centre, fading out at both ends. Encodes state without
-          spending any layout on it. */}
-      <div
-        className="status-sweep"
-        style={{
-          background: `linear-gradient(90deg, transparent, var(--signal-${
-            status === 'good' ? 'good' : status === 'warn' ? 'warn' : 'bad'
-          }), transparent)`,
-        }}
-      />
+      {status !== 'good' && (
+        <div
+          className="status-sweep"
+          style={{ background: `linear-gradient(90deg, transparent, ${COLOR_BY_STATUS[status]}, transparent)` }}
+        />
+      )}
 
       {/* Header */}
       <div
@@ -264,19 +191,10 @@ function NodeCardCompactV2_({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, flex: 1, minWidth: 0 }}>
-          <span
-            style={{
-              width: 7,
-              height: 7,
-              borderRadius: '50%',
-              background: dotColor,
-              boxShadow: status === 'good' ? `0 0 4px ${dotColor}` : undefined,
-              flexShrink: 0,
-            }}
-          />
+          <StatusDot status={status} size={6} pulse={status === 'good'} />
           <span
             className="engraved"
-          style={{
+            style={{
               fontSize: contentFs(13),
               fontWeight: 600,
               color: 'var(--fg-0)',
@@ -289,37 +207,11 @@ function NodeCardCompactV2_({
           >
             {node.name ?? node.uuid.slice(0, 8)}
           </span>
-          {node.region && (
-            <span
-              style={{
-                padding: '1px 4px',
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(8.5),
-                letterSpacing: '0.1em',
-                color: 'var(--accent-bright)',
-                border: '1px solid var(--edge-engrave)',
-                borderRadius: 1,
-                flexShrink: 0,
-              }}
-            >
-              {node.region}
-            </span>
-          )}
+          {node.region && <Etch color="var(--accent-bright)">{node.region}</Etch>}
           {node.group && (
-            <span
-              style={{
-                padding: '1px 4px',
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(8.5),
-                letterSpacing: '0.1em',
-                color: 'var(--fg-3)',
-                border: '1px solid var(--edge-engrave)',
-                borderRadius: 1,
-                flexShrink: 0,
-              }}
-            >
+            <Etch color="var(--fg-3)" style={{ whiteSpace: 'nowrap' }}>
               {node.group}
-            </span>
+            </Etch>
           )}
         </div>
 
@@ -342,6 +234,14 @@ function NodeCardCompactV2_({
             : isOnline
               ? ''
               : 'OFFLINE'}
+          {isOnline && (record?.loss ?? 0) >= 1 && (
+            <span
+              title="Packet loss, last hour"
+              style={{ color: record!.loss! > 5 ? 'var(--signal-bad)' : 'var(--signal-warn)' }}
+            >
+              {Math.round(record!.loss!)}% loss
+            </span>
+          )}
         </div>
       </div>
 
@@ -369,10 +269,12 @@ function NodeCardCompactV2_({
           marginTop: 1,
         }}
       >
-        <InlineProgress label="CPU" pct={record?.cpu} />
-        <InlineProgress label="RAM" pct={memPct} />
-        <InlineProgress label="DISK" pct={diskPct} />
+        <MiniMeter label="CPU" pct={isOnline ? record?.cpu : undefined} color="var(--signal-info)" />
+        <MiniMeter label="RAM" pct={isOnline ? memPct : undefined} color="var(--accent)" />
+        <MiniMeter label="DISK" pct={isOnline ? diskPct : undefined} color="var(--signal-warn)" />
       </div>
+
+      <div className="seam" style={{ marginTop: 2 }} />
 
       {/* Network row */}
       <div
@@ -381,9 +283,6 @@ function NodeCardCompactV2_({
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 10,
-          marginTop: 3,
-          paddingTop: 7,
-          borderTop: '1px solid var(--edge-engrave)',
         }}
       >
         <div
@@ -415,8 +314,8 @@ function NodeCardCompactV2_({
         )}
       </div>
 
-      {/* traffic quota — only when the admin set a threshold (0 = unlimited) */}
-      {quota && <TrafficBar quota={quota} variant="compact" />}
+      {/* traffic quota — when this node, or any node in the list, has a threshold */}
+      {(quota || quotaSlot) && <TrafficBar quota={quota} variant="compact" />}
 
       {/* Uptime / Expire row */}
       <div
@@ -444,50 +343,10 @@ function NodeCardCompactV2_({
         </span>
       </div>
 
-      {/* Bandwidth/traffic labels (if present) */}
-      {labels.bandwidth && (
-        <div
-          style={{
-            display: 'flex',
-            gap: 5,
-            flexWrap: 'wrap',
-            marginTop: 1,
-          }}
-        >
-          {labels.bandwidth && (
-            <span
-              style={{
-                padding: '1px 5px',
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(8.5),
-                letterSpacing: '0.1em',
-                color: labels.bandwidth.color
-                  ? `var(--label-${labels.bandwidth.color}, var(--info))`
-                  : 'var(--info)',
-                background: 'rgba(58,93,143,0.06)',
-                border: '1px solid var(--edge-engrave)',
-                borderRadius: 1,
-              }}
-            >
-              {labels.bandwidth.value}
-            </span>
-          )}
-          {labels.traffic && (
-            <span
-              style={{
-                padding: '1px 5px',
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(8.5),
-                letterSpacing: '0.1em',
-                color: 'var(--accent-bright)',
-                background: 'rgba(160,104,32,0.06)',
-                border: '1px solid var(--edge-engrave)',
-                borderRadius: 1,
-              }}
-            >
-              {labels.traffic.value}
-            </span>
-          )}
+      {(labels.bandwidth || labels.traffic) && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {labels.bandwidth && <Etch color="var(--signal-info)">{labels.bandwidth.value}</Etch>}
+          {labels.traffic && <Etch color="var(--accent-bright)">{labels.traffic.value}</Etch>}
         </div>
       )}
     </div>

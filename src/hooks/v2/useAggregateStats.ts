@@ -21,7 +21,7 @@
  */
 
 import { useMemo } from 'react'
-import type { KomariNode, KomariRecord } from '@/types/komari'
+import type { KomariNode, KomariRecord, NodeStatus } from '@/types/komari'
 import { daysUntil, resolveRamPercent } from '@/utils/format'
 import { highLoadLimit } from '@/utils/load'
 
@@ -72,6 +72,12 @@ export function isRecordDegraded(rec: KomariRecord | undefined): boolean {
   // loss field is a percent (0..100), threshold 5%
   if (typeof rec.loss === 'number' && rec.loss > 5) return true
   return false
+}
+
+/** Status light for a node. The v2 cards, table and counts all use this rule. */
+export function nodeStatus(rec: KomariRecord | undefined): NodeStatus {
+  if (!rec?.online) return 'bad'
+  return isRecordDegraded(rec) ? 'warn' : 'good'
 }
 
 /**

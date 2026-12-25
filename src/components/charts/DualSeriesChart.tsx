@@ -27,6 +27,8 @@ interface Props {
   formatValue?: (v: number) => string
   /** Y-axis label formatter; defaults to bytes-short style. */
   formatY?: (v: number) => string
+  /** Labels spread evenly under the plot; the vertical grid follows them. */
+  xLabels?: string[]
 }
 
 function bytesShort(bytes: number): string {
@@ -53,6 +55,7 @@ function DualSeriesChart_({
   times,
   formatValue,
   formatY,
+  xLabels,
 }: Props) {
   const [wrapRef, w] = useElementWidth<HTMLDivElement>(initialWidth)
 
@@ -60,6 +63,7 @@ function DualSeriesChart_({
   const innerW = Math.max(0, w - pad.left - pad.right)
   const innerH = height - pad.top - pad.bottom
   const range = yMax - yMin || 1
+  const xDivs = Math.max(1, (xLabels?.length ?? 7) - 1)
   const len = series[0]?.data.length ?? 0
   const stepX = len > 1 ? innerW / (len - 1) : 0
 
@@ -177,11 +181,11 @@ function DualSeriesChart_({
           )
         })}
         {/* vertical grid */}
-        {Array.from({ length: 7 }, (_, i) => (
+        {Array.from({ length: xDivs + 1 }, (_, i) => (
           <line
             key={`gx${i}`}
-            x1={pad.left + (i / 6) * innerW}
-            x2={pad.left + (i / 6) * innerW}
+            x1={pad.left + (i / xDivs) * innerW}
+            x2={pad.left + (i / xDivs) * innerW}
             y1={pad.top}
             y2={pad.top + innerH}
             stroke="var(--grid-line)"
@@ -215,6 +219,20 @@ function DualSeriesChart_({
         {/* current dots */}
         {paths.map((p, i) => (
           <circle key={`d${i}`} cx={p.last[0]} cy={p.last[1]} r={2.5} fill={p.color} />
+        ))}
+        {xLabels?.map((label, i) => (
+          <text
+            key={`xt${i}`}
+            x={pad.left + (i / xDivs) * innerW}
+            y={height - 4}
+            textAnchor={i === 0 ? 'start' : i === xDivs ? 'end' : 'middle'}
+            fontSize="9"
+            fill="var(--fg-3)"
+            fontFamily="var(--font-mono)"
+            letterSpacing="0.1em"
+          >
+            {label}
+          </text>
         ))}
         {/* y-axis labels */}
         {Array.from({ length: 5 }, (_, i) => {

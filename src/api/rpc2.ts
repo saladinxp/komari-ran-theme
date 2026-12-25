@@ -67,6 +67,8 @@ export async function queryMetrics(opts: {
   metricKeys: string[]
   entityId?: string
   entityIds?: string[]
+  /** Only series carrying these tags, e.g. one ping task. */
+  tags?: Record<string, string>
   /** Relative window. Ignored when `start` is given. */
   hours?: number
   /** Explicit window start (RFC3339). Enables sub-hour ranges. */
@@ -88,6 +90,7 @@ export async function queryMetrics(opts: {
   if (opts.downsample === false) params.downsample = false
   if (opts.entityId) params.entity_id = opts.entityId
   if (opts.entityIds) params.entity_ids = opts.entityIds
+  if (opts.tags) params.tags = opts.tags
 
   const resp = await queryMetricsRaw(params)
   return resp.series ?? []

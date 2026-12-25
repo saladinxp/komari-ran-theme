@@ -16,6 +16,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
+import { Icon } from '@/components/atoms/icons'
 import { contentFs } from '@/utils/fontScale'
 import { Etch } from '@/components/atoms/Etch'
 
@@ -85,12 +86,12 @@ export function MultiFilterRow({
             left: 10,
             top: '50%',
             transform: 'translateY(-50%)',
-            fontSize: contentFs(13),
+            display: 'inline-flex',
             color: 'var(--fg-3)',
             pointerEvents: 'none',
           }}
         >
-          ⌕
+          {Icon.search}
         </span>
         <input
           type="text"
@@ -151,7 +152,7 @@ export function MultiFilterRow({
             gap: 4,
           }}
         >
-          <span>↻</span>
+          {Icon.refresh}
           <span>REFRESH</span>
         </button>
       )}
@@ -214,7 +215,7 @@ function FilterDropdown({ spec }: { spec: FilterSpec }) {
         >
           {current?.label ?? 'All'}
         </span>
-        <span style={{ fontSize: contentFs(8), opacity: 0.6 }}>▼</span>
+        {Icon.chevron}
       </button>
 
       {open && (

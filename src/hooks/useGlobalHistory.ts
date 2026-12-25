@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react'
 import { fetchNodeCapacity, fetchNodeLoadHistory, type LoadHistory, type PingHistory, type PingTask, type PingRecord } from '@/api/client'
-import { fetchNodePing, EMPTY_PING_PLUS, type PingHistoryPlus } from '@/api/ping'
+import {
+  fetchFleetLivePing,
+  fetchNodePing,
+  EMPTY_PING_PLUS,
+  type LivePing,
+  type PingHistoryPlus,
+} from '@/api/ping'
 import { bucketLoadHistory } from '@/utils/load'
 import { pivotFleetLoad } from '@/utils/fleetLoad'
 import { queryFleetLoad, supportsMetricStore, FLEET_LOAD_METRICS_NO_DISK } from '@/api/rpc2'
@@ -193,8 +199,9 @@ export function useGlobalHistory(
       // browser then buckets by hand. That fan-out is what stalled the first
       // paint. The store answers the same question pre-aggregated in one call:
       // ~0.36MB, ~1.15s, already bucketed.
-      const bulkLoad = (await supportsMetricStore())
-        ? await Promise.all([
+      const hasStore = await supportsMetricStore()
+      const bulkLoadReq = hasStore
+        ? Promise.all([
             queryFleetLoad(
               hours,
               BUCKETS,
@@ -206,9 +213,15 @@ export function useGlobalHistory(
             .catch(() => undefined)
         : undefined
 
-      // Ping still goes per-node: it is split per ping task, which the bulk
-      // shape doesn't carry. `liveOnly` already trims it to the raw window for
-      // views that draw no ping chart.
+      // List views draw one strip per card, which the store answers for the
+      // whole fleet at once. Per-node ping is left for pages that chart every
+      // task, and for servers without the metric store.
+      const bulkPingReq: Promise<Record<string, LivePing> | undefined> | undefined =
+        hasStore && liveOnly && !skipPing
+          ? fetchFleetLivePing(BUCKETS).catch(() => undefined)
+          : undefined
+      const [bulkLoad, bulkPing] = await Promise.all([bulkLoadReq, bulkPingReq])
+
       const histories = await pmap(
         uuids,
         async (
@@ -226,7 +239,7 @@ export function useGlobalHistory(
             // 30s probe. The metric store's minimum aggregation bucket is 60s,
             // so asking for the `hours` window would only ever half-fill it.
             // Request the raw samples over exactly the window we draw.
-            skipPing
+            skipPing || bulkPing
               ? Promise.resolve(EMPTY_PING_PLUS)
               : fetchNodePing(uuid, hours, 500, {
                   rawWindowMinutes: PING_WINDOW_MINUTES,
@@ -292,6 +305,13 @@ export function useGlobalHistory(
       // The ping/loss meter shows the most recent probes laid out in order —
       // it is a strip of samples, not a time axis. See the render block below.
       for (const { uuid, ping } of histories) {
+        if (bulkPing) {
+          const live = bulkPing[uuid]
+          pingByNode[uuid] = live?.values ?? []
+          pingLossByNode[uuid] = live?.loss ?? []
+          pingStatsByNode[uuid] = { avg: live?.avg, loss: live?.lossPct ?? 0, taskName: live?.taskName }
+          continue
+        }
         for (const t of ping.tasks ?? []) {
           if (!tasksById.has(t.id)) tasksById.set(t.id, t)
         }

@@ -256,4 +256,89 @@ async function fetchFromMetricStore(
   }
 }
 
+/** What a card's latency strip and its two readouts need for one node. */
+export interface LivePing {
+  /** Latency (ms) per probe bucket, oldest first; 0 where nothing answered. */
+  values: number[]
+  /** Loss percent aligned to `values`. */
+  loss: number[]
+  avg?: number
+  lossPct: number
+  taskName?: string
+}
+
+/**
+ * Latency strips for the whole fleet: one stats query, then one series query
+ * per distinct primary task (usually a single one). The per-node route costs
+ * two requests for every card.
+ *
+ * The window is an hour because the store's finest bucket is 60s and Komari
+ * 1.7.0 ignores `downsample: false`: half an hour can only ever give 30 bars.
+ */
+export async function fetchFleetLivePing(points = 60): Promise<Record<string, LivePing>> {
+  const [stats, defs] = await Promise.all([
+    rpc2<{ stats?: (PingTaskStats & { entity_id?: string; total?: number; valid?: number })[] }>(
+      'public:getPingMetricStats',
+      { hours: 1 },
+    ).then((r) => r.stats ?? []),
+    fetchPingTasks(),
+  ])
+
+  // A node's headline task is its lowest-id one that has samples.
+  const primary = new Map<string, { task: number; stat: (typeof stats)[number] }>()
+  for (const stat of stats) {
+    const task = Number(stat.task_id ?? stat.tags?.task_id)
+    if (!stat.entity_id || !stat.total || !Number.isFinite(task)) continue
+    const cur = primary.get(stat.entity_id)
+    if (!cur || task < cur.task) primary.set(stat.entity_id, { task, stat })
+  }
+
+  const byTask = new Map<number, string[]>()
+  for (const [uuid, { task }] of primary) byTask.set(task, [...(byTask.get(task) ?? []), uuid])
+  const series = (
+    await Promise.all(
+      [...byTask].map(([task, entityIds]) =>
+        queryMetrics({
+          metricKeys: ['ping.latency_ms', 'ping.loss'],
+          entityIds,
+          tags: { task_id: String(task) },
+          hours: 1,
+          maxPoints: points,
+        }),
+      ),
+    )
+  ).flat()
+
+  const nameById = new Map(defs.map((t) => [t.id, t.name]))
+  const lossAt = new Map<string, number>()
+  for (const s of series) {
+    if (s.metric_key !== 'ping.loss') continue
+    for (const p of s.points ?? []) {
+      if (p.value != null) lossAt.set(`${s.entity_id}|${p.time}`, p.value)
+    }
+  }
+
+  const out: Record<string, LivePing> = {}
+  for (const s of series) {
+    if (s.metric_key !== 'ping.latency_ms' || !s.entity_id) continue
+    const head = primary.get(s.entity_id)
+    if (!head) continue
+    const probes = (s.points ?? []).filter((p) => p.value != null).slice(-points)
+    const { stat, task } = head
+    out[s.entity_id] = {
+      values: probes.map((p) => {
+        const l = lossAt.get(`${s.entity_id}|${p.time}`) ?? 0
+        // Same correction as above: timeouts are averaged in as -1.
+        const ms = l > 0 && l < 1 ? (p.value! + l) / (1 - l) : p.value!
+        return Math.max(0, ms)
+      }),
+      loss: probes.map((p) => (lossAt.get(`${s.entity_id}|${p.time}`) ?? (p.value! > 0 ? 0 : 1)) * 100),
+      avg: stat.valid ? stat.avg : undefined,
+      lossPct: (1 - (stat.valid ?? 0) / stat.total!) * 100,
+      taskName: nameById.get(task),
+    }
+  }
+  return out
+}
+
 export { EMPTY as EMPTY_PING_PLUS }

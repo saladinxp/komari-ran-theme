@@ -9,29 +9,21 @@ interface Props {
   /** Remove inner padding (for tables / lists that fill edge-to-edge) */
   inset?: boolean
   style?: CSSProperties
+  id?: string
 }
 
 /**
  * CardFrame — chamfered card with a title rail at the top.
- * Used for the bottom rail of the Overview page (Alerts / Ping / Traffic).
+ * Every titled panel uses it, so rails, plates and cut lines match across pages.
  */
-export function CardFrame({ title, code, action, children, inset = false, style }: Props) {
+export function CardFrame({ title, code, action, children, inset = false, style, id }: Props) {
   return (
     <div
+      id={id}
       className="precision-card"
       style={{ display: 'flex', flexDirection: 'column', ...style }}
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '10px 14px',
-          borderBottom: '1px solid var(--edge-engrave)',
-          background: 'var(--bg-1)',
-          gap: 8,
-        }}
-      >
+      <div className="card-rail">
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
           <span
             className="engraved"

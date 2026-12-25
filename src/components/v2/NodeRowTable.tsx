@@ -15,12 +15,15 @@
 
 import type { KomariNode, KomariRecord } from '@/types/komari'
 import { Etch } from '@/components/atoms/Etch'
+import { BlockMeter } from '@/components/atoms/BlockMeter'
+import { StatusBadge } from '@/components/atoms/StatusBadge'
 import { contentFs } from '@/utils/fontScale'
 import {
   daysUntil,
   formatBps,
   resolveRamPercent,
 } from '@/utils/format'
+import { nodeStatus } from '@/hooks/v2'
 import { useIsMobile } from '@/hooks/useMediaQuery'
 
 interface Props {
@@ -31,18 +34,31 @@ interface Props {
   selectedUuid?: string
 }
 
-function pctCell(pct: number | undefined): {
-  text: string
-  color: string
-} {
-  if (typeof pct !== 'number' || !Number.isFinite(pct)) {
-    return { text: '—', color: 'var(--fg-3)' }
-  }
-  const v = Math.round(pct)
-  let color = 'var(--fg-1)'
-  if (v > 85) color = 'var(--signal-bad)'
-  else if (v > 60) color = 'var(--signal-warn)'
-  return { text: `${v}%`, color }
+const STATUS_BADGE = {
+  good: { status: 'good', label: 'ONLINE' },
+  warn: { status: 'warn', label: 'DEGR' },
+  bad: { status: 'bad', label: 'OFFLINE' },
+} as const
+
+/** Percent over a fine gauge. */
+function PctCell({ pct, color }: { pct: number | undefined; color: string }) {
+  const valid = typeof pct === 'number' && Number.isFinite(pct)
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+      <span
+        style={{ textAlign: 'right', lineHeight: 1, color: valid ? 'var(--fg-0)' : 'var(--fg-3)' }}
+      >
+        {valid ? `${Math.round(pct)}%` : '—'}
+      </span>
+      <BlockMeter
+        value={valid ? pct : 0}
+        blocks={10}
+        height={4}
+        gap={1}
+        color={valid && pct > 90 ? 'var(--signal-bad)' : color}
+      />
+    </div>
+  )
 }
 
 function fmtUptimeShort(seconds?: number): string {
@@ -119,9 +135,9 @@ export function NodeRowTable({
             <tr>
               <th style={{ ...headStyle, minWidth: 180 }}>NODE</th>
               <th style={{ ...headStyle, width: 70 }}>STATUS</th>
-              <th style={{ ...headStyle, width: 60, textAlign: 'right' }}>CPU</th>
-              <th style={{ ...headStyle, width: 60, textAlign: 'right' }}>RAM</th>
-              <th style={{ ...headStyle, width: 60, textAlign: 'right' }}>DISK</th>
+              <th style={{ ...headStyle, width: 64, textAlign: 'right' }}>CPU</th>
+              <th style={{ ...headStyle, width: 64, textAlign: 'right' }}>RAM</th>
+              <th style={{ ...headStyle, width: 64, textAlign: 'right' }}>DISK</th>
               {!isMobile && (
                 <>
                   <th style={{ ...headStyle, width: 90, textAlign: 'right' }}>
@@ -165,19 +181,11 @@ export function NodeRowTable({
               nodes.map((n) => {
                 const r = records[n.uuid]
                 const online = !!r?.online
-                const dotColor = !online
-                  ? 'var(--signal-bad)'
-                  : (r?.cpu ?? 0) > 80 || (r?.loss ?? 0) > 5
-                    ? 'var(--signal-warn)'
-                    : 'var(--signal-good)'
-                const cpu = pctCell(r?.cpu)
                 const memPct = resolveRamPercent(r?.memory_used, r?.memory_total)
-                const ram = pctCell(memPct)
                 const diskPct =
                   r?.disk_used && r?.disk_total && r.disk_total > 0
                     ? (r.disk_used / r.disk_total) * 100
                     : undefined
-                const disk = pctCell(diskPct)
                 const exp = fmtExpire(n.expired_at)
                 const isSelected = selectedUuid === n.uuid
 
@@ -206,18 +214,6 @@ export function NodeRowTable({
                     <td style={bodyCell}>
                       <span
                         style={{
-                          display: 'inline-block',
-                          width: 7,
-                          height: 7,
-                          marginRight: 8,
-                          borderRadius: '50%',
-                          background: dotColor,
-                          verticalAlign: 'middle',
-                          boxShadow: online ? `0 0 3px ${dotColor}` : undefined,
-                        }}
-                      />
-                      <span
-                        style={{
                           color: 'var(--fg-0)',
                           fontWeight: 500,
                           fontFamily: 'var(--font-sans)',
@@ -227,38 +223,22 @@ export function NodeRowTable({
                         {n.name ?? n.uuid.slice(0, 8)}
                       </span>
                       {n.region && (
-                        <span
-                          style={{
-                            marginLeft: 8,
-                            padding: '1px 5px',
-                            fontSize: contentFs(8.5),
-                            letterSpacing: '0.1em',
-                            color: 'var(--fg-3)',
-                            border: '1px solid var(--edge-engrave)',
-                            borderRadius: 1,
-                          }}
-                        >
+                        <Etch color="var(--accent-bright)" style={{ marginLeft: 8 }}>
                           {n.region}
-                        </span>
+                        </Etch>
                       )}
                     </td>
-                    <td
-                      style={{
-                        ...bodyCell,
-                        color: online ? 'var(--signal-good)' : 'var(--signal-bad)',
-                        letterSpacing: '0.08em',
-                      }}
-                    >
-                      {online ? 'online' : 'offline'}
+                    <td style={bodyCell}>
+                      <StatusBadge {...STATUS_BADGE[nodeStatus(r)]} dense />
                     </td>
-                    <td style={{ ...bodyCell, color: cpu.color, textAlign: 'right' }}>
-                      {cpu.text}
+                    <td style={bodyCell}>
+                      <PctCell pct={online ? r?.cpu : undefined} color="var(--signal-info)" />
                     </td>
-                    <td style={{ ...bodyCell, color: ram.color, textAlign: 'right' }}>
-                      {ram.text}
+                    <td style={bodyCell}>
+                      <PctCell pct={online ? memPct : undefined} color="var(--accent)" />
                     </td>
-                    <td style={{ ...bodyCell, color: disk.color, textAlign: 'right' }}>
-                      {disk.text}
+                    <td style={bodyCell}>
+                      <PctCell pct={online ? diskPct : undefined} color="var(--signal-warn)" />
                     </td>
                     {!isMobile && (
                       <>

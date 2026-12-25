@@ -5,7 +5,7 @@
  */
 
 export { StatusStripe } from './StatusStripe'
-export { HealthScoreCard } from './HealthScoreCard'
+export { SummaryStrip } from './SummaryStrip'
 export { AggregateBar } from './AggregateBar'
 export { CardStyleSwitcher, useNodeCardStyle } from './CardStyleSwitcher'
 export type { NodeCardStyle } from './CardStyleSwitcher'
@@ -22,14 +22,7 @@ export { RecentEventsPanel } from './RecentEventsPanel'
 export { NodeCardCompactV2 } from './NodeCardCompactV2'
 export { NodeCardClassic } from './NodeCardClassic'
 export { NodeCard } from './NodeCard'
-export { SummaryStatCard } from './SummaryStatCard'
-export {
-  ActiveAlertsCard,
-  ThroughputSummaryCard,
-  AvgPacketLossCard,
-  ExpiringSoonCard,
-} from './SummaryCards'
-export { SystemHealthPanel } from './SystemHealthPanel'
+export { HomeNodeSection } from './HomeNodeSection'
 export { NetworkLossHeatmap } from './NetworkLossHeatmap'
 export { SystemStatusFooter } from './SystemStatusFooter'
 export { PanelFooterLink } from './PanelFooterLink'

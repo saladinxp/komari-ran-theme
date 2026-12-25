@@ -13,7 +13,9 @@
  */
 
 import type { EventKind, NodeEvent } from '@/hooks/v2'
+import { CardFrame } from '@/components/panels/CardFrame'
 import { Etch } from '@/components/atoms/Etch'
+import { StatusDot } from '@/components/atoms/StatusDot'
 import { contentFs } from '@/utils/fontScale'
 import { PanelFooterLink } from './PanelFooterLink'
 
@@ -28,11 +30,11 @@ interface Props {
   limit?: number
 }
 
-const KIND_DOT_COLOR: Record<EventKind, string> = {
-  up: 'var(--signal-good)',
-  down: 'var(--signal-bad)',
-  degraded: 'var(--signal-warn)',
-  recovered: 'var(--signal-good)',
+const KIND_STATUS: Record<EventKind, 'good' | 'warn' | 'bad'> = {
+  up: 'good',
+  down: 'bad',
+  degraded: 'warn',
+  recovered: 'good',
 }
 
 function fmtAgo(t: number): string {
@@ -47,7 +49,7 @@ function fmtAgo(t: number): string {
 
 export function RecentEventsPanel({
   events,
-  title = 'RECENT EVENTS',
+  title = 'Recent Events',
   onEventClick,
   footerLink,
   limit = 5,
@@ -55,120 +57,55 @@ export function RecentEventsPanel({
   const visible = events.slice(0, limit)
 
   return (
-    <div
-      className="precision-card"
-      style={{
-        padding: '14px 18px',
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-      }}
+    <CardFrame
+      title={title}
+      code={`E · ${String(events.length).padStart(2, '0')}`}
+      inset
+      style={{ height: '100%' }}
     >
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: 10,
-        }}
-      >
-        <Etch>{title}</Etch>
-      </div>
-
-      {visible.length === 0 ? (
+      {visible.length === 0 && (
+        <div style={{ padding: '28px 16px', textAlign: 'center' }}>
+          <Etch color="var(--fg-3)">No changes since you opened this page</Etch>
+        </div>
+      )}
+      {visible.map((e, i) => (
         <div
+          key={i + e.uuid + e.t}
+          className={`panel-row${onEventClick ? ' clickable' : ''}`}
+          onClick={onEventClick ? () => onEventClick(e.uuid) : undefined}
           style={{
-            fontFamily: 'var(--font-mono)',
-            fontSize: contentFs(11),
-            color: 'var(--fg-3)',
-            padding: '12px 0',
-            textAlign: 'center',
-            letterSpacing: '0.04em',
+            display: 'grid',
+            gridTemplateColumns: 'auto minmax(0, 1fr) auto',
+            alignItems: 'center',
+            gap: 10,
+            padding: '7px 14px',
           }}
         >
-          Events appear here as nodes transition state.
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {visible.map((e, i) => (
-            <div
-              key={i + e.uuid + e.t}
-              onClick={onEventClick ? () => onEventClick(e.uuid) : undefined}
+          <StatusDot status={KIND_STATUS[e.kind]} size={6} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+            <span
               style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 9,
-                fontFamily: 'var(--font-mono)',
-                fontSize: contentFs(11),
-                cursor: onEventClick ? 'pointer' : 'default',
-              }}
-              onMouseEnter={(ev) => {
-                if (onEventClick)
-                  (ev.currentTarget as HTMLDivElement).style.background = 'rgba(160,104,32,0.04)'
-              }}
-              onMouseLeave={(ev) => {
-                if (onEventClick)
-                  (ev.currentTarget as HTMLDivElement).style.background = 'transparent'
+                fontSize: contentFs(12),
+                color: 'var(--fg-0)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
               }}
             >
-              <span
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: '50%',
-                  background: KIND_DOT_COLOR[e.kind],
-                  boxShadow: `0 0 3px ${KIND_DOT_COLOR[e.kind]}`,
-                  flexShrink: 0,
-                }}
-              />
-              <span
-                style={{
-                  color: 'var(--fg-0)',
-                  fontWeight: 500,
-                  fontFamily: 'var(--font-sans)',
-                  fontSize: contentFs(12),
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  maxWidth: 160,
-                }}
-              >
-                {e.name}
-              </span>
-              <span
-                style={{
-                  color: 'var(--fg-1)',
-                  flex: 1,
-                  minWidth: 0,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {e.message}
-              </span>
-              <span
-                style={{
-                  color: 'var(--fg-3)',
-                  fontSize: contentFs(10),
-                  letterSpacing: '0.06em',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {fmtAgo(e.t)}
-              </span>
-            </div>
-          ))}
+              {e.name}
+            </span>
+            <span className="mono" style={{ fontSize: contentFs(10), color: 'var(--fg-2)' }}>
+              {e.message}
+            </span>
+          </div>
+          <Etch color="var(--fg-3)">{fmtAgo(e.t)}</Etch>
+        </div>
+      ))}
+      {footerLink && (
+        <div style={{ padding: '0 14px 10px' }}>
+          <PanelFooterLink {...footerLink} />
         </div>
       )}
-
-      {footerLink && (
-        <PanelFooterLink
-          label={footerLink.label}
-          href={footerLink.href}
-          onClick={footerLink.onClick}
-        />
-      )}
-    </div>
+    </CardFrame>
   )
 }

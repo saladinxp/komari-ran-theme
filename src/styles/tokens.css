@@ -454,10 +454,10 @@ body {
 }
 
 /* Precision card — outer chamfer + inner stroke.
-   Raised: lit from above, so the face carries a top-down gradient, the top
-   edge takes a highlight and the bottom edge a shadow (see --shadow-card). */
+   The face stays flat. A gradient that starts at --bg-3 is as light as the 1px
+   highlight along the top edge, and the chamfer disappears into it. */
 .precision-card {
-  background: linear-gradient(180deg, var(--bg-3), var(--bg-2));
+  background: var(--bg-2);
   border: var(--hairline) solid var(--edge-mid);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-card);
@@ -480,9 +480,9 @@ body {
   border-color: var(--edge-deep);
 }
 
-/* Status sweep — a hairline of the node's own status colour across the top
-   edge of a card, brightest at centre. Reads as light catching a machined
-   bevel, and encodes state without spending a single pixel on a badge. */
+/* Status sweep — a hairline of warning colour across the top edge of a card
+   whose node needs attention. Healthy cards leave it out: it sits on the same
+   pixel row as the chamfer highlight and would cover it. */
 .status-sweep {
   position: absolute;
   top: 0;
@@ -566,6 +566,38 @@ body {
   );
   height: 6px;
   opacity: 0.5;
+}
+
+/* Title rail across the top of a panel: a recessed strip that keeps the card's
+   own top highlight, closed off by a cut line with a lit lower lip. */
+.card-rail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-height: 38px;
+  padding: 6px 14px;
+  background: var(--bg-1);
+  border-bottom: var(--hairline) solid var(--edge-engrave);
+  border-radius: calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px) 0 0;
+  box-shadow:
+    0 1px 0 var(--edge-bright) inset,
+    0 1px 0 var(--edge-mid);
+}
+
+/* List row inside a panel: hairline between rows, faint wash under the cursor. */
+.panel-row {
+  border-bottom: var(--hairline) solid var(--edge-engrave);
+}
+.panel-row:last-child {
+  border-bottom: none;
+}
+.panel-row.clickable {
+  cursor: pointer;
+}
+.panel-row.clickable:hover {
+  background: var(--bg-3);
 }
 
 /* Hardware seam — subtle horizontal divider with center cap */

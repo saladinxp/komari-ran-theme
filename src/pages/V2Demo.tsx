@@ -39,7 +39,6 @@ import {
 
 import {
   StatusStripe,
-  HealthScoreCard,
   AggregateBar,
   CardStyleSwitcher,
   useNodeCardStyle,
@@ -266,7 +265,6 @@ export function V2DemoPage({
           <div
             style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}
           >
-            <HealthScoreCard health={health} yesterdayScore={yesterdayScore} />
             <RegionDistributionDonut slices={regions} />
           </div>
 
@@ -275,7 +273,6 @@ export function V2DemoPage({
             netOut={history24.aggregate.netOut}
             totalIn={stats.totalNetDown}
             totalOut={stats.totalNetUp}
-            windowLabel="Last 24h"
           />
 
           <div

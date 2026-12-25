@@ -2,16 +2,17 @@
  * StatusStripe — slim horizontal strip showing cluster-level live status.
  *
  * Displays at the top of Overview / Nodes:
- *   ● LIVE  ●16 ONLINE  ●2 OFFLINE  ○1 DEGRADED  ⓘ5 REGIONS  ▲3 ALERTS
- *   AVG LAT 36ms · SYNC 3s ago
+ *   ● LIVE │ ● 16 ONLINE │ ● 2 OFFLINE │ ● 1 DEGRADED │ ● 3 ALERTS │ 5 REGIONS │ …
  *
- * Compact, monospace, dot-separated. Values are pulled from the AggregateStats
+ * One plate, cells split by cut lines; a lamp goes dark when its count is zero. Values are pulled from the AggregateStats
  * derivation. Sync timestamp shows seconds-since-update (auto-refresh via a
  * small ticking timer).
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { AggregateStats } from '@/hooks/v2'
+import { Etch } from '@/components/atoms/Etch'
+import { StatusDot } from '@/components/atoms/StatusDot'
 import { contentFs } from '@/utils/fontScale'
 import { useIsMobile } from '@/hooks/useMediaQuery'
 
@@ -61,124 +62,59 @@ export function StatusStripe({
 
   const syncAgo = lastUpdate ? formatSyncAgo(now - lastUpdate) : '—'
 
-  // On mobile we hide the secondary metrics (avg lat / sync) to keep the strip
-  // from wrapping awkwardly. Critical counts always render.
-  const items: Array<{
-    icon?: string
-    iconColor?: string
-    label: string
-    value?: string | number
-    valueColor?: string
-    muted?: boolean
-  }> = [
-    isLive
-      ? { icon: '●', iconColor: 'var(--signal-good)', label: 'LIVE' }
-      : { icon: '○', iconColor: 'var(--fg-3)', label: 'OFFLINE' },
-    {
-      icon: '●',
-      iconColor: 'var(--signal-good)',
-      label: 'ONLINE',
-      value: stats.online,
-      valueColor: 'var(--signal-good)',
-    },
-    {
-      icon: '●',
-      iconColor: 'var(--signal-bad)',
-      label: 'OFFLINE',
-      value: stats.offline,
-      valueColor: stats.offline > 0 ? 'var(--signal-bad)' : undefined,
-    },
-    {
-      icon: '○',
-      iconColor: 'var(--signal-warn)',
-      label: 'DEGRADED',
-      value: stats.degraded,
-      valueColor: stats.degraded > 0 ? 'var(--signal-warn)' : undefined,
-    },
+  const lamp = (status: 'good' | 'bad' | 'warn' | 'idle', lit: boolean) => (
+    <StatusDot status={lit ? status : 'idle'} size={6} halo={lit} />
+  )
+  // Phones drop latency and sync, so the strip stays on two short lines.
+  const items: { label: string; value?: string | number; lamp?: ReactNode }[] = [
+    { label: isLive ? 'LIVE' : 'OFFLINE', lamp: lamp('good', !!isLive) },
+    { label: 'ONLINE', value: stats.online, lamp: lamp('good', stats.online > 0) },
+    { label: 'OFFLINE', value: stats.offline, lamp: lamp('bad', stats.offline > 0) },
+    { label: 'DEGRADED', value: stats.degraded, lamp: lamp('warn', stats.degraded > 0) },
+    { label: 'ALERTS', value: alertCount, lamp: lamp('warn', alertCount > 0) },
   ]
-
-  if (typeof regionCount === 'number') {
-    items.push({
-      label: 'REGIONS',
-      value: regionCount,
-    })
-  }
-
-  items.push({
-    icon: '▲',
-    iconColor: alertCount > 0 ? 'var(--signal-warn)' : 'var(--fg-3)',
-    label: 'ALERTS',
-    value: alertCount,
-    valueColor: alertCount > 0 ? 'var(--signal-warn)' : undefined,
-  })
-
+  if (typeof regionCount === 'number') items.push({ label: 'REGIONS', value: regionCount })
   if (!isMobile) {
-    items.push({
-      label: 'AVG LAT',
-      value: formatLatency(stats.avgPing),
-      muted: true,
-    })
-    items.push({
-      label: 'SYNC',
-      value: syncAgo,
-      muted: true,
-    })
+    items.push({ label: 'AVG LAT', value: formatLatency(stats.avgPing) })
+    items.push({ label: 'SYNC', value: syncAgo })
   }
 
   return (
     <div
       className="precision-card"
       style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexWrap: 'wrap',
-        gap: isMobile ? 12 : 22,
-        padding: isMobile ? '8px 12px' : '10px 18px',
+        display: 'grid',
+        gridTemplateColumns: isMobile ? 'repeat(3, 1fr)' : `repeat(${items.length}, auto)`,
+        padding: isMobile ? '4px 0' : 0,
       }}
       aria-label="cluster status"
     >
       {items.map((it, i) => (
         <div
-          key={i}
+          key={it.label + i}
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 6,
-            fontFamily: 'var(--font-mono)',
-            fontVariantNumeric: 'tabular-nums',
-            fontSize: contentFs(isMobile ? 10 : 11),
-            letterSpacing: '0.08em',
-            color: it.muted ? 'var(--fg-3)' : 'var(--fg-1)',
+            justifyContent: 'center',
+            gap: 7,
+            padding: isMobile ? '4px 6px' : '9px 12px',
+            borderRight:
+              i === items.length - 1 || (isMobile && i % 3 === 2)
+                ? 'none'
+                : '1px solid var(--edge-engrave)',
             whiteSpace: 'nowrap',
           }}
         >
-          {it.icon && (
-            <span
-              style={{
-                color: it.iconColor ?? 'currentColor',
-                fontSize: contentFs(isMobile ? 10 : 11),
-                lineHeight: 1,
-                filter:
-                  it.iconColor === 'var(--signal-good)' && isLive
-                    ? 'drop-shadow(0 0 3px var(--signal-good))'
-                    : undefined,
-              }}
-            >
-              {it.icon}
-            </span>
-          )}
+          {it.lamp}
           {it.value !== undefined && (
             <span
-              style={{
-                fontWeight: 500,
-                color: it.valueColor ?? 'var(--fg-0)',
-              }}
+              className="mono tnum"
+              style={{ fontSize: contentFs(12), fontWeight: 500, color: 'var(--fg-0)' }}
             >
               {it.value}
             </span>
           )}
-          <span>{it.label}</span>
+          <Etch>{it.label}</Etch>
         </div>
       ))}
     </div>

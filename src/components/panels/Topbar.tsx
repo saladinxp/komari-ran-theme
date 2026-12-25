@@ -263,7 +263,7 @@ export function Topbar({
               {title}
             </span>
             <SerialPlate>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
                 <StatusDot status={connStatus} size={5} pulse={conn === 'open'} />
                 {online}/{total} · {connLabel}
               </span>

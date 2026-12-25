@@ -25,6 +25,8 @@ const NAV_BASE: Omit<NavItem, 'enabled' | 'uuidLink'>[] = [
 
 interface Props {
   active: Route['name']
+  /** Rendered in the footer, under the admin entry */
+  status?: ReactNode
   version?: string
   /**
    * Default uuid the Hub link should target. The Hub page lives at
@@ -53,6 +55,7 @@ interface Props {
 
 export function Sidebar({
   active,
+  status,
   version = 'v2.1.2',
   hubTargetUuid,
   crossPage = false,
@@ -309,7 +312,8 @@ export function Sidebar({
               justifyContent: 'space-between',
               gap: 8,
               padding: '8px 10px',
-              marginBottom: 12,
+              marginBottom: status ? 12 : 0,
+              whiteSpace: 'nowrap',
               background: 'var(--bg-1)',
               border: '1px solid var(--edge-engrave)',
               borderRadius: 2,
@@ -361,6 +365,7 @@ export function Sidebar({
               →
             </span>
           </a>
+          {status}
         </div>
       </aside>
     </>

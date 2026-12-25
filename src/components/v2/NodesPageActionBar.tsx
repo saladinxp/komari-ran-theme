@@ -1,7 +1,7 @@
 /**
  * NodesPageActionBar — top-right action buttons for the Nodes page:
  *
- *   [⬇ Export]  [↻ Refresh]  [☰ Bulk Actions]
+ *   [Export]  [Refresh]  [Bulk ⌄]
  *
  * Behavior:
  *   - Export    — exports current filtered nodes to a CSV download. Runs
@@ -19,6 +19,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { KomariNode, KomariRecord } from '@/types/komari'
+import { Icon } from '@/components/atoms/icons'
 import { contentFs } from '@/utils/fontScale'
 
 interface Props {
@@ -113,10 +114,10 @@ function btnBase(): React.CSSProperties {
     alignItems: 'center',
     gap: 5,
     padding: '5px 10px',
-    background: 'var(--bg-1)',
+    background: 'var(--bg-2)',
     border: '1px solid var(--edge-engrave)',
     borderRadius: 3,
-    boxShadow: 'inset 0 1px 0 var(--edge-deep)',
+    boxShadow: 'inset 0 1px 0 var(--edge-bright), inset 0 -1px 0 var(--edge-deep)',
     fontFamily: 'var(--font-mono)',
     fontSize: contentFs(10),
     letterSpacing: '0.1em',
@@ -199,7 +200,6 @@ export function NodesPageActionBar({
       }}
     >
       <button type="button" onClick={handleExport} style={btnBase()}>
-        <span>⬇</span>
         <span>EXPORT</span>
       </button>
 
@@ -211,12 +211,12 @@ export function NodesPageActionBar({
       >
         <span
           style={{
-            display: 'inline-block',
+            display: 'inline-flex',
             transition: 'transform 0.6s ease',
             transform: spinning ? 'rotate(360deg)' : 'rotate(0deg)',
           }}
         >
-          ↻
+          {Icon.refresh}
         </span>
         <span>REFRESH</span>
       </button>
@@ -227,11 +227,8 @@ export function NodesPageActionBar({
           onClick={() => setBulkOpen((s) => !s)}
           style={btnBase()}
         >
-          <span>☰</span>
           <span>BULK</span>
-          <span style={{ fontSize: contentFs(8), opacity: 0.6, marginLeft: 2 }}>
-            ▼
-          </span>
+          {Icon.chevron}
         </button>
 
         {bulkOpen && (

@@ -7,7 +7,7 @@
  * legend toggle without crowding the chart card.
  */
 
-import { contentFs } from '@/utils/fontScale'
+import { Segmented } from '@/components/atoms/Segmented'
 
 export interface TimeWindowOption {
   hours: number
@@ -33,41 +33,11 @@ export function TimeWindowSwitcher({
   options = DEFAULT_TIME_WINDOWS,
 }: Props) {
   return (
-    <div
-      style={{
-        display: 'inline-flex',
-        background: 'var(--bg-inset)',
-        border: '1px solid var(--edge-engrave)',
-        borderRadius: 4,
-        padding: 2,
-        boxShadow: 'inset 0 1px 0 var(--edge-deep)',
-      }}
-    >
-      {options.map((opt) => {
-        const active = opt.hours === value
-        return (
-          <button
-            key={opt.hours}
-            type="button"
-            onClick={() => onChange(opt.hours)}
-            style={{
-              padding: '3px 9px',
-              background: active ? 'var(--bg-2)' : 'transparent',
-              border: 'none',
-              borderRadius: 2,
-              fontFamily: 'var(--font-mono)',
-              fontSize: contentFs(9.5),
-              letterSpacing: '0.14em',
-              color: active ? 'var(--accent-bright)' : 'var(--fg-3)',
-              fontWeight: active ? 500 : 400,
-              cursor: 'pointer',
-              boxShadow: active ? 'inset 0 1px 0 var(--bg-1)' : 'none',
-            }}
-          >
-            {opt.label}
-          </button>
-        )
-      })}
-    </div>
+    <Segmented
+      size="sm"
+      options={options.map((o) => ({ value: String(o.hours), label: o.label }))}
+      value={String(value)}
+      onChange={(v) => onChange(Number(v))}
+    />
   )
 }

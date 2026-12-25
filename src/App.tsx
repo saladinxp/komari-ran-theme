@@ -350,7 +350,6 @@ export default function App() {
             siteName={siteName}
             lastUpdate={lastUpdate}
             conn={conn}
-            ping={ping}
             config={config}
             hubTargetUuid={hubTargetUuid}
             viewVersion="v2"
@@ -429,7 +428,6 @@ export default function App() {
               siteName={siteName}
               lastUpdate={lastUpdate}
               conn={conn}
-              ping={ping}
               config={config}
               hubTargetUuid={hubTargetUuid}
               viewVersion={viewVersion}
@@ -469,7 +467,6 @@ export default function App() {
           siteName={siteName}
           lastUpdate={lastUpdate}
           conn={conn}
-          ping={ping}
           config={config}
           hubTargetUuid={hubTargetUuid}
           viewVersion={viewVersion}

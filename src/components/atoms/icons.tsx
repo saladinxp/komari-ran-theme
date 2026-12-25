@@ -90,6 +90,11 @@ export const Icon: Record<string, ReactNode> = {
       <path d="M9 1V4H12 M5 13V10H2" stroke="currentColor" strokeWidth="1.2" />
     </svg>
   ),
+  chevron: (
+    <svg width="8" height="8" viewBox="0 0 8 8" fill="none">
+      <path d="M1.5 3L4 5.5L6.5 3" stroke="currentColor" strokeWidth="1" />
+    </svg>
+  ),
   billing: (
     <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
       <circle cx="7" cy="7" r="5.5" stroke="currentColor" strokeWidth="1" />

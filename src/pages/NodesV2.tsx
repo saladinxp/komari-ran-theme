@@ -345,6 +345,8 @@ export function NodesV2Page({
   // Main column shrinks to leave room for side panel on desktop
   const mainGridWidth = isMobile ? '1fr' : 'minmax(0, 1fr) 300px'
 
+  const anyQuota = paginated.some((n) => (n.traffic_limit ?? 0) > 0)
+
   return (
     <div
       style={{
@@ -355,32 +357,13 @@ export function NodesV2Page({
       }}
     >
       {/* Sidebar + system status footer */}
-      <div
-        style={{
-          position: 'relative',
-          display: isMobile ? 'contents' : 'block',
-        }}
-      >
-        <Sidebar
-          active="nodes"
-          mobileOpen={drawer.open}
-          onMobileClose={drawer.onClose}
-          hubTargetUuid={hubTargetUuid}
-        />
-        {!isMobile && (
-          <div
-            style={{
-              position: 'fixed',
-              left: 8,
-              bottom: 8,
-              width: 184,
-              zIndex: 5,
-            }}
-          >
-            <SystemStatusFooter conn={conn} lastUpdate={lastUpdate} />
-          </div>
-        )}
-      </div>
+      <Sidebar
+        active="nodes"
+        mobileOpen={drawer.open}
+        onMobileClose={drawer.onClose}
+        hubTargetUuid={hubTargetUuid}
+        status={<SystemStatusFooter conn={conn} lastUpdate={lastUpdate} />}
+      />
 
       <div
         style={{
@@ -535,6 +518,7 @@ export function NodesV2Page({
                         pingLoss={history1h.pingLossByNode[n.uuid]}
                         pingStats={history1h.pingStatsByNode[n.uuid]}
                         onClick={handleNodeClick}
+                        quotaSlot={anyQuota}
                         selected={effectiveSelectedUuid === n.uuid}
                       />
                     )
