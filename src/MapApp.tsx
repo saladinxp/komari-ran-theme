@@ -18,37 +18,28 @@ import { Topbar } from '@/components/panels/Topbar'
 import { Sidebar } from '@/components/panels/Sidebar'
 import { Footer } from '@/components/panels/Footer'
 import { CardFrame } from '@/components/panels/CardFrame'
+import { EmptyNote } from '@/components/panels/PanelRows'
+import { SpecStrip } from '@/components/panels/SpecStrip'
+import { SystemStatusFooter } from '@/components/v2/SystemStatusFooter'
+import { BlockMeter } from '@/components/atoms/BlockMeter'
 import { Etch } from '@/components/atoms/Etch'
 import { Icon } from '@/components/atoms/icons'
 import { WorldMapPro } from '@/components/charts/WorldMapPro'
 import { VisitorFocusMap } from '@/components/charts/VisitorFocusMap'
 import { useKomari } from '@/hooks/useKomari'
+import { useTheme } from '@/hooks/useTheme'
+import { nodeStatus } from '@/hooks/v2'
 import { useIsMobile, useMobileDrawer } from '@/hooks/useMediaQuery'
 import { MOCK_NODES, MOCK_RECORDS } from '@/data/mock'
+import { regionToContinent } from '@/utils/continents'
 import { regionToISO } from '@/utils/region'
+import { LEVEL_COLOR } from '@/utils/status'
+import type { KomariNode, KomariRecord } from '@/types/komari'
 import { nodeToCityLabel } from '@/utils/cities'
-import { applyFontScale, parseFontScale } from '@/utils/fontScale'
+import { applyFontScale, contentFs, parseFontScale } from '@/utils/fontScale'
 import { setBpsUnitMode, parseBpsUnitMode } from '@/utils/format'
-import { type Theme } from '@/components/atoms/ThemePicker'
-
-
-const THEME_KEY = 'ran.theme'
-
-function loadTheme(): Theme {
-  try {
-    const v = localStorage.getItem(THEME_KEY)
-    if (v === 'ran-night' || v === 'ran-mist' || v === 'ran-ember' || v === 'ran-sakura' || v === 'ran-lavender' || v === 'ran-ji') return v
-  } catch {
-    /* ignore */
-  }
-  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) {
-    return 'ran-mist'
-  }
-  return 'ran-night'
-}
 
 export default function MapApp() {
-  const [theme, setTheme] = useState<Theme>(loadTheme)
   const drawer = useMobileDrawer()
   const isMobile = useIsMobile()
   const { nodes, records, config, conn, lastUpdate } = useKomari()
@@ -76,14 +67,8 @@ export default function MapApp() {
   // The preview is as wide as its card, not as the screen: judge it by its own width.
   const tiny = typeof window !== 'undefined' && window.innerWidth < 420
 
-  useEffect(() => {
-    document.body.setAttribute('data-theme', theme)
-    try {
-      localStorage.setItem(THEME_KEY, theme)
-    } catch {
-      /* ignore */
-    }
-  }, [theme])
+  // The embedded map follows the page around it when the theme changes there.
+  const [theme, setTheme] = useTheme(config?.theme_settings?.default_theme, embed)
 
   // 字号档位 — 跟主页面 App.tsx 同样的 theme_settings.font_scale 接入,
   // 让 map.html 与首页字号体感一致。
@@ -97,21 +82,6 @@ export default function MapApp() {
     const raw = config?.theme_settings?.bps_unit
     setBpsUnitMode(parseBpsUnitMode(raw))
   }, [config?.theme_settings?.bps_unit])
-
-  // embed 模式:监听父页 localStorage 改动 → 跟随父页主题切换。
-  // storage event 只在"其他文档同源 storage 改动"时触发(同 iframe 内
-  // 的 setItem 不会触发自己),正好用来让被嵌入的 map 跟主页主题同步。
-  useEffect(() => {
-    if (!embed) return
-    const onStorage = (e: StorageEvent) => {
-      if (e.key !== THEME_KEY) return
-      if (e.newValue === 'ran-night' || e.newValue === 'ran-mist' || e.newValue === 'ran-ji') {
-        setTheme(e.newValue)
-      }
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [embed])
 
   // Hide the `.html` suffix from the URL bar — same trick NanoMuse's
   // nexus.html uses. The page itself is still served from /map.html;
@@ -151,14 +121,12 @@ export default function MapApp() {
     }
     return s.size
   }, [displayNodes])
-  const isoSet = useMemo(() => {
-    const s = new Set<string>()
-    for (const n of displayNodes) {
-      const iso = regionToISO(n.region)
-      if (iso) s.add(iso)
-    }
-    return s
-  }, [displayNodes])
+  const continentCount = useMemo(
+    () => new Set(displayNodes.filter((n) => regionToISO(n.region)).map((n) => regionToContinent(n.region).en)).size,
+    [displayNodes],
+  )
+  const offlineCount = displayNodes.length - onlineCount
+  const onlinePct = displayNodes.length ? Math.round((onlineCount / displayNodes.length) * 100) : 0
 
   const hubTargetUuid = useMemo(() => {
     const firstOnline = displayNodes.find((n) => displayRecords[n.uuid]?.online)
@@ -239,11 +207,11 @@ export default function MapApp() {
     >
       <Sidebar
         active="map"
-        version="v2.1.2"
         hubTargetUuid={hubTargetUuid}
         crossPage
         mobileOpen={drawer.open}
         onMobileClose={drawer.onClose}
+        status={<SystemStatusFooter conn={conn} lastUpdate={lastUpdate} />}
       />
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -272,115 +240,43 @@ export default function MapApp() {
             minWidth: 0,
           }}
         >
-          <CardFrame
-            title="Global Fleet Map"
-            code="GEO · 01"
-            action={
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  fontSize: 11,
-                  fontFamily: 'var(--font-mono)',
-                  color: 'var(--fg-2)',
-                  letterSpacing: '0.12em',
-                  textTransform: 'uppercase',
-                }}
-              >
-                <span style={{ color: 'var(--accent-bright)' }}>{Icon.globe}</span>
-                {onlineCount}/{displayNodes.length} ACTIVE
-              </span>
-            }
-          >
+          <SpecStrip
+            items={[
+              { label: 'NODES', value: displayNodes.length },
+              { label: 'ONLINE', value: `${onlineCount} · ${onlinePct}%`, dot: onlineCount ? 'good' : 'bad' },
+              {
+                label: 'OFFLINE',
+                value: offlineCount,
+                color: offlineCount > 0 ? 'var(--signal-bad)' : undefined,
+              },
+              { label: 'REGIONS', value: regionCount },
+              { label: 'CONTINENTS', value: continentCount },
+              { label: 'CITIES', value: cityCount },
+            ]}
+          />
+
+          <CardFrame title="Global Fleet Map" code="GEO · 01" inset action={<Etch>NATURAL EARTH</Etch>}>
             {isMobile ? (
-              // The pro map (drag pan / wheel zoom / hover tooltips / pinpoint
-              // probes) is built for a pointing device; on a touch screen the
-              // pan gesture fights the page scroll, and the dense node markers
-              // are unreadable below ~600px wide. Show a discreet placeholder
-              // and direct mobile users to the desktop view. Fleet Stats and
-              // Nodes by Region cards below still render normally so the page
-              // isn't a total dead-end.
+              // Dragging the map would fight the page scroll on a touch screen,
+              // and the markers are too dense to read there.
               <div
                 style={{
-                  padding: '48px 20px',
-                  textAlign: 'center',
+                  padding: '28px 20px',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 14,
-                  color: 'var(--fg-2)',
+                  gap: 12,
+                  textAlign: 'center',
                 }}
               >
-                <span
-                  style={{
-                    color: 'var(--accent-bright)',
-                    width: 44,
-                    height: 44,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    background: 'var(--bg-inset)',
-                    border: '1px solid var(--edge-engrave)',
-                    borderRadius: 6,
-                    boxShadow: 'inset 0 1px 0 var(--edge-deep)',
-                  }}
-                >
-                  {Icon.globe}
+                <span style={{ display: 'inline-flex', color: 'var(--accent-bright)' }}>{Icon.globe}</span>
+                <Etch>DESKTOP RECOMMENDED</Etch>
+                <span style={{ maxWidth: 280, fontSize: 12, lineHeight: 1.6, color: 'var(--fg-2)' }}>
+                  地图需要拖拽和缩放，在桌面端查看更合适。各地区的节点见下方。
                 </span>
-                <div
-                  style={{
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: 11,
-                    color: 'var(--fg-3)',
-                    letterSpacing: '0.18em',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  DESKTOP RECOMMENDED
-                </div>
-                <div
-                  style={{
-                    fontSize: 13,
-                    color: 'var(--fg-1)',
-                    maxWidth: 280,
-                    lineHeight: 1.5,
-                  }}
-                >
-                  地图视图针对桌面端拖拽与缩放优化。窄屏触控环境下节点密集会重叠,
-                  且滑动手势会与页面滚动冲突。建议在桌面端访问以获得完整体验。
-                </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                  <a
-                    href="./"
-                    style={{
-                      fontFamily: 'var(--font-mono)',
-                      fontSize: 11,
-                      padding: '8px 14px',
-                      background: 'var(--bg-0)',
-                      border: '1px solid var(--edge-mid)',
-                      borderRadius: 4,
-                      color: 'var(--fg-0)',
-                      textDecoration: 'none',
-                      letterSpacing: '0.1em',
-                      textTransform: 'uppercase',
-                      boxShadow: 'inset 0 1px 0 var(--edge-bright)',
-                    }}
-                  >
-                    ← Back to Overview
-                  </a>
-                </div>
-                <div
-                  style={{
-                    marginTop: 4,
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: 10,
-                    color: 'var(--fg-3)',
-                    letterSpacing: '0.14em',
-                  }}
-                >
-                  {onlineCount}/{displayNodes.length} ACTIVE · {regionCount} REGIONS · {cityCount} CITIES
-                </div>
+                <a href="./" className="rail-btn">
+                  ← Overview
+                </a>
               </div>
             ) : (
               <WorldMapPro
@@ -391,179 +287,97 @@ export default function MapApp() {
             )}
           </CardFrame>
 
-          {/* 底部 telemetry strip + region 节点列表 */}
-          <div
-            className="map-bottom-grid"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 3fr)',
-              gap: 16,
-              minWidth: 0,
-            }}
-          >
-            <CardFrame title="Fleet Stats" code="GEO · 02">
-              <FleetStats
-                total={displayNodes.length}
-                online={onlineCount}
-                regions={regionCount}
-                cities={cityCount}
-                isoSet={isoSet}
-              />
-            </CardFrame>
-            <CardFrame title="Nodes by Region" code="GEO · 03">
-              <NodesByRegion nodes={displayNodes} records={displayRecords} />
-            </CardFrame>
-          </div>
+          <CardFrame title="Nodes by Region" code="GEO · 02" inset action={<Etch>ONLINE / TOTAL</Etch>}>
+            <NodesByRegion nodes={displayNodes} records={displayRecords} />
+          </CardFrame>
         </main>
 
-        <Footer version="v2.1.2" config={config} />
+        <Footer config={config} />
       </div>
     </div>
   )
 }
 
-// ---- 子组件 ----
-
-function FleetStats({
-  total,
-  online,
-  regions,
-  cities,
-  isoSet,
-}: {
-  total: number
-  online: number
-  regions: number
-  cities: number
-  isoSet: Set<string>
-}) {
-  const offline = total - online
-  const onlinePct = total ? Math.round((online / total) * 100) : 0
-  const items: Array<[string, string, string]> = [
-    ['NODES TOTAL', String(total), 'var(--fg-0)'],
-    ['ONLINE', `${online} · ${onlinePct}%`, 'var(--signal-good)'],
-    ['OFFLINE', String(offline), offline > 0 ? 'var(--signal-bad)' : 'var(--fg-3)'],
-    ['REGIONS', String(regions), 'var(--fg-0)'],
-    ['CITIES MAPPED', String(cities), 'var(--fg-0)'],
-    ['ISO COVERAGE', `${isoSet.size}`, 'var(--fg-0)'],
-  ]
-  return (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-        gap: 0,
-        borderTop: '1px solid var(--edge-engrave)',
-      }}
-    >
-      {items.map(([label, value, color], i) => (
-        <div
-          key={label}
-          style={{
-            padding: '12px 14px',
-            borderBottom: '1px solid var(--edge-engrave)',
-            borderRight: i % 2 === 0 ? '1px solid var(--edge-engrave)' : 'none',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 4,
-          }}
-        >
-          <Etch>{label}</Etch>
-          <span
-            style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: 18,
-              fontWeight: 600,
-              color,
-              letterSpacing: '-0.01em',
-            }}
-          >
-            {value}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
+/** One cell per region, one block per node: a dark spot is easy to find. */
 function NodesByRegion({
   nodes,
   records,
 }: {
-  nodes: import('@/types/komari').KomariNode[]
-  records: Record<string, import('@/types/komari').KomariRecord>
+  nodes: KomariNode[]
+  records: Record<string, KomariRecord>
 }) {
-  // 按 region (emoji flag) 聚合,统计在线/总数
   const groups = useMemo(() => {
-    const m = new Map<string, { iso: string; online: number; total: number; nodes: typeof nodes }>()
+    const m = new Map<string, KomariNode[]>()
     for (const n of nodes) {
-      const region = n.region ?? '—'
-      const iso = regionToISO(n.region) ?? '—'
-      const g = m.get(region) ?? { iso, online: 0, total: 0, nodes: [] }
-      g.total += 1
-      if (records[n.uuid]?.online) g.online += 1
-      g.nodes.push(n)
-      m.set(region, g)
+      const region = n.region || '—'
+      m.set(region, [...(m.get(region) ?? []), n])
     }
-    return Array.from(m.entries())
-      .map(([region, g]) => ({ region, ...g }))
-      .sort((a, b) => b.total - a.total)
-  }, [nodes, records])
+    return Array.from(m, ([region, members]) => ({ region, members })).sort(
+      (a, b) => b.members.length - a.members.length,
+    )
+  }, [nodes])
+
+  if (groups.length === 0) return <EmptyNote>NO PROBES</EmptyNote>
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column' }}>
-      {groups.map((g) => {
-        const pct = g.total ? (g.online / g.total) * 100 : 0
-        return (
-          <div
-            key={g.region}
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '32px minmax(0, 1fr) 70px 60px',
-              alignItems: 'center',
-              gap: 10,
-              padding: '8px 14px',
-              borderBottom: '1px solid var(--edge-engrave)',
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11,
-            }}
-          >
-            <span style={{ fontSize: 16 }}>{g.region}</span>
-            <span style={{ color: 'var(--fg-2)', letterSpacing: '0.1em' }}>{g.iso}</span>
+    <div style={{ overflow: 'hidden', borderRadius: '0 0 var(--radius-md) var(--radius-md)' }}>
+      {/* The outermost cut lines fall outside the wrapper. */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 320px), 1fr))',
+          margin: '0 -1px -1px 0',
+        }}
+      >
+        {groups.map(({ region, members }) => {
+          const online = members.filter((n) => records[n.uuid]?.online).length
+          const names = members.map((n) => n.name || n.uuid.slice(0, 8))
+          const shown = members.slice(0, 10)
+          return (
             <div
+              key={region}
+              className="mono tnum"
               style={{
-                height: 4,
-                background: 'var(--edge-engrave)',
-                position: 'relative',
-                overflow: 'hidden',
+                display: 'grid',
+                gridTemplateColumns: '20px 26px minmax(0, 1fr) auto 40px',
+                alignItems: 'center',
+                gap: 10,
+                minHeight: 38,
+                padding: '0 14px',
+                borderRight: '1px solid var(--edge-engrave)',
+                borderBottom: '1px solid var(--edge-engrave)',
+                fontSize: contentFs(11),
               }}
             >
-              <div
+              <span style={{ fontSize: 15 }}>{region}</span>
+              <span style={{ color: 'var(--fg-1)' }}>{regionToISO(region) ?? '—'}</span>
+              <span
+                title={names.join('、')}
                 style={{
-                  position: 'absolute',
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: `${pct}%`,
-                  background:
-                    pct >= 80
-                      ? 'var(--signal-good)'
-                      : pct >= 50
-                        ? 'var(--accent-bright)'
-                        : pct > 0
-                          ? 'var(--signal-warn)'
-                          : 'var(--signal-bad)',
+                  fontFamily: 'var(--font-sans)',
+                  color: 'var(--fg-3)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
                 }}
-              />
+              >
+                {names.join('、')}
+              </span>
+              <div style={{ width: shown.length * 11 }}>
+                <BlockMeter
+                  cells={shown.map((n) => LEVEL_COLOR[nodeStatus(records[n.uuid])])}
+                  titles={names}
+                  height={8}
+                />
+              </div>
+              <span style={{ textAlign: 'right', color: online < members.length ? 'var(--signal-bad)' : 'var(--fg-0)' }}>
+                {online}
+                <span style={{ color: 'var(--fg-3)' }}> / {members.length}</span>
+              </span>
             </div>
-            <span style={{ textAlign: 'right', color: 'var(--fg-1)' }}>
-              <span style={{ color: 'var(--signal-good)' }}>{g.online}</span>
-              <span style={{ color: 'var(--fg-3)' }}> / </span>
-              <span>{g.total}</span>
-            </span>
-          </div>
-        )
-      })}
+          )
+        })}
+      </div>
     </div>
   )
 }

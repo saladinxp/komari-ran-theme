@@ -15,11 +15,12 @@ import { ReadoutGrid } from '@/components/atoms/ReadoutGrid'
 import { StatusBadge } from '@/components/atoms/StatusBadge'
 import { ColumnChart } from '@/components/charts/ColumnChart'
 import { DialDonut } from '@/components/charts/DialDonut'
-import { EmptyNote, GaugeRow } from '@/components/panels/PanelRows'
+import { EmptyNote, GaugeRow, ReadingRow } from '@/components/panels/PanelRows'
 import { SystemStatusFooter } from '@/components/v2/SystemStatusFooter'
 import { nodeStatus } from '@/hooks/v2'
 import { regionToContinent } from '@/utils/continents'
 import { formatDate } from '@/utils/format'
+import { regionToISO } from '@/utils/region'
 import { hashFor } from '@/router/route'
 import type { KomariNode, KomariPublicConfig, KomariRecord } from '@/types/komari'
 import { useExchangeRates } from '@/hooks/useExchangeRates'
@@ -103,7 +104,7 @@ const REST_COLOR = 'var(--fg-3)'
 const clip = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } as const
 
 const SUB_COLUMNS =
-  '8px minmax(0, 1.6fr) 56px 100px 90px 100px 90px 80px'
+  '8px minmax(0, 2fr) minmax(56px, 0.8fr) repeat(4, minmax(90px, 1fr)) minmax(70px, 0.8fr)'
 
 export function BillingPage({
   nodes,
@@ -206,18 +207,19 @@ export function BillingPage({
 
   // Continent groupby
   const continentRows = useMemo(() => {
-    const map = new Map<string, { zh: string; en: string; cost: number; count: number }>()
+    const map = new Map<
+      string,
+      { zh: string; en: string; cost: number; count: number; countries: Map<string, number> }
+    >()
     for (const r of rows) {
-      const cont = regionToContinent(r.node.region)
-      const key = cont.en
-      const existing = map.get(key)
-      const m = monthlyOf(r)
-      if (existing) {
-        existing.cost += m
-        existing.count += 1
-      } else {
-        map.set(key, { zh: cont.zh, en: cont.en, cost: m, count: 1 })
-      }
+      const { zh, en } = regionToContinent(r.node.region)
+      const entry = map.get(en) ?? { zh, en, cost: 0, count: 0, countries: new Map() }
+      const cost = monthlyOf(r)
+      const country = regionToISO(r.node.region) ?? '—'
+      entry.cost += cost
+      entry.count += 1
+      entry.countries.set(country, (entry.countries.get(country) ?? 0) + cost)
+      map.set(en, entry)
     }
     return Array.from(map.values()).sort((a, b) => b.cost - a.cost)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -650,20 +652,29 @@ export function BillingPage({
               inset
               action={<Etch>{continentRows.length} REGIONS</Etch>}
             >
-              {continentRows.map((cr, i) => {
-                const pct = totalMonthly > 0 ? (cr.cost / totalMonthly) * 100 : 0
-                return (
-                  <GaugeRow
-                    key={cr.en}
-                    label={`${cr.zh} · ${cr.en}`}
-                    detail={`${cr.count} 台 · ${pct.toFixed(1)}%`}
-                    value={fmtTotal(cr.cost)}
-                    pct={pct}
-                    blocks={60}
-                    color={PALETTE[i % PALETTE.length]}
-                  />
-                )
-              })}
+              <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
+                {continentRows.map((cr, i) => {
+                  const pct = totalMonthly > 0 ? (cr.cost / totalMonthly) * 100 : 0
+                  return (
+                    <GaugeRow
+                      key={cr.en}
+                      label={`${cr.zh} · ${cr.en}`}
+                      detail={`${cr.count} 台 · ${pct.toFixed(1)}%`}
+                      value={fmtTotal(cr.cost)}
+                      pct={pct}
+                      blocks={60}
+                      color={PALETTE[i % PALETTE.length]}
+                      note={Array.from(cr.countries)
+                        .sort((a, b) => b[1] - a[1])
+                        .map(([iso, cost]) => `${iso} ${fmtTotal(cost)}`)
+                        .join(' · ')}
+                    />
+                  )
+                })}
+                <div style={{ marginTop: 'auto', borderTop: '1px solid var(--edge-engrave)' }}>
+                  <ReadingRow label="MONTHLY TOTAL" value={fmtTotal(totalMonthly)} strong />
+                </div>
+              </div>
             </CardFrame>
           </div>
         </main>

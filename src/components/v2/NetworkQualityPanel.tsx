@@ -64,6 +64,11 @@ function NetworkQualityPanel_({
   const p50 = valid.length > 0 ? Math.min(...valid.map((s) => s.p50 as number)) : undefined
   const p99 = valid.length > 0 ? Math.max(...valid.map((s) => s.p99 as number)) : undefined
   const worstRatio = worst?.p99_p50_ratio ?? 0
+  const steadiest = valid.reduce<PingQualityStat | undefined>(
+    (acc, s) => (acc == null || (s.p99_p50_ratio ?? 0) < (acc.p99_p50_ratio ?? 0) ? s : acc),
+    undefined,
+  )
+  const loss = stats.length > 0 ? stats.reduce((n, s) => n + (s.loss ?? 0), 0) / stats.length : 0
 
   return (
     <CardFrame
@@ -72,71 +77,98 @@ function NetworkQualityPanel_({
       inset
       action={windowLabel ? <Etch>{windowLabel}</Etch> : undefined}
     >
-      <div style={{ padding: 14 }}>
-        <ReadoutGrid
-          columns={3}
-          items={[
-            { label: 'P50', value: `${fmtMs(p50)} ms` },
-            {
-              label: 'P99',
-              value: `${fmtMs(p99)} ms`,
-              color: p99 != null && p50 != null && p99 > p50 * 2 ? 'var(--signal-warn)' : undefined,
-            },
-            {
-              label: 'JITTER · 抖动',
-              value: worst ? `${(worstRatio * 100).toFixed(0)}%` : '—',
-              color: worst ? jitterColor(worstRatio) : undefined,
-            },
-          ]}
-        />
-      </div>
-      <div
-        style={{
-          padding: '0 14px 6px',
-          borderBottom: '1px solid var(--edge-engrave)',
-        }}
-      >
-        <Etch size={8.5}>按线路 · P99 超出 P50</Etch>
-      </div>
-      {stats.map((s) => {
-        const id = String(s.task_id ?? s.tags?.task_id ?? '')
-        const dead = s.p50 == null || (s.loss ?? 0) >= 100
-        const ratio = s.p99_p50_ratio ?? 0
-        return (
-          <div
-            key={id}
-            className="panel-row"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.3fr) 40px',
-              alignItems: 'center',
-              gap: 12,
-              padding: '7px 14px',
-            }}
-          >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-              <span title={s.name} style={{ fontSize: contentFs(11.5), color: 'var(--fg-1)', ...clip }}>
-                {s.name ?? `Task ${id}`}
-              </span>
-              <span className="mono tnum" style={{ fontSize: contentFs(9.5), color: 'var(--fg-3)', ...clip }}>
-                {dead ? '无有效样本' : `${fmtMs(s.p50)}→${fmtMs(s.p99)}ms${s.loss ? ` · 丢${s.loss.toFixed(0)}%` : ''}`}
-              </span>
-            </div>
-            <BlockMeter cells={dead ? DEAD_CELLS : jitterCells(ratio)} />
-            <span
-              className="mono tnum"
+      <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100%' }}>
+        <div style={{ padding: 14 }}>
+          <ReadoutGrid
+            columns={3}
+            items={[
+              { label: 'P50', value: `${fmtMs(p50)} ms` },
+              {
+                label: 'P99',
+                value: `${fmtMs(p99)} ms`,
+                color: p99 != null && p50 != null && p99 > p50 * 2 ? 'var(--signal-warn)' : undefined,
+              },
+              {
+                label: 'JITTER · 抖动',
+                value: worst ? `${(worstRatio * 100).toFixed(0)}%` : '—',
+                color: worst ? jitterColor(worstRatio) : undefined,
+              },
+            ]}
+          />
+        </div>
+        <div
+          style={{
+            padding: '0 14px 6px',
+            borderBottom: '1px solid var(--edge-engrave)',
+          }}
+        >
+          <Etch size={8.5}>按线路 · P99 超出 P50</Etch>
+        </div>
+        {stats.map((s) => {
+          const id = String(s.task_id ?? s.tags?.task_id ?? '')
+          const dead = s.p50 == null || (s.loss ?? 0) >= 100
+          const ratio = s.p99_p50_ratio ?? 0
+          return (
+            <div
+              key={id}
+              className="panel-row"
               style={{
-                fontSize: contentFs(11),
-                fontWeight: 500,
-                textAlign: 'right',
-                color: dead ? 'var(--signal-bad)' : jitterColor(ratio),
+                display: 'grid',
+                gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1.3fr) 40px',
+                alignItems: 'center',
+                gap: 12,
+                // Few targets: the rows take up the slack instead of leaving it below.
+                flex: '1 1 auto',
+                maxHeight: 84,
+                padding: '7px 14px',
               }}
             >
-              {dead ? '断' : `${(ratio * 100).toFixed(0)}%`}
-            </span>
-          </div>
-        )
-      })}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+                <span title={s.name} style={{ fontSize: contentFs(11.5), color: 'var(--fg-1)', ...clip }}>
+                  {s.name ?? `Task ${id}`}
+                </span>
+                <span className="mono tnum" style={{ fontSize: contentFs(9.5), color: 'var(--fg-3)', ...clip }}>
+                  {dead ? '无有效样本' : `${fmtMs(s.p50)}→${fmtMs(s.p99)}ms${s.loss ? ` · 丢${s.loss.toFixed(0)}%` : ''}`}
+                </span>
+              </div>
+              <BlockMeter cells={dead ? DEAD_CELLS : jitterCells(ratio)} />
+              <span
+                className="mono tnum"
+                style={{
+                  fontSize: contentFs(11),
+                  fontWeight: 500,
+                  textAlign: 'right',
+                  color: dead ? 'var(--signal-bad)' : jitterColor(ratio),
+                }}
+              >
+                {dead ? '断' : `${(ratio * 100).toFixed(0)}%`}
+              </span>
+            </div>
+          )
+        })}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            gap: 12,
+            marginTop: 'auto',
+            padding: '8px 14px',
+            borderTop: '1px solid var(--edge-engrave)',
+          }}
+        >
+          {valid.length > 1 && worstRatio - (steadiest?.p99_p50_ratio ?? 0) < 0.01 ? (
+            <Etch style={clip}>各线路稳定度持平</Etch>
+          ) : (
+            <>
+              <Etch style={clip}>最稳 {steadiest?.name ?? '—'}</Etch>
+              <Etch style={clip}>最抖 {worst?.name ?? '—'}</Etch>
+            </>
+          )}
+          <Etch style={{ whiteSpace: 'nowrap' }} color={loss > 2 ? 'var(--signal-warn)' : undefined}>
+            平均丢包 {loss.toFixed(1)}%
+          </Etch>
+        </div>
+      </div>
     </CardFrame>
   )
 }

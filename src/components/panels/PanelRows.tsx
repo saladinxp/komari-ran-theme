@@ -83,6 +83,7 @@ export function GaugeRow({
   level = 'good',
   color = 'var(--accent)',
   blocks = 40,
+  note,
 }: {
   label: string
   value: string
@@ -93,6 +94,8 @@ export function GaugeRow({
   /** Colour of the lit blocks while the level is fine. */
   color?: string
   blocks?: number
+  /** Small print under the gauge */
+  note?: string
 }) {
   return (
     <div className="panel-row" style={{ padding: '8px 14px 10px' }}>
@@ -133,6 +136,15 @@ export function GaugeRow({
         height={5}
         color={level === 'good' ? color : LEVEL_COLOR[level]}
       />
+      {note && (
+        <div
+          className="mono tnum"
+          title={note}
+          style={{ marginTop: 6, fontSize: contentFs(9.5), color: 'var(--fg-3)', ...clip }}
+        >
+          {note}
+        </div>
+      )}
     </div>
   )
 }

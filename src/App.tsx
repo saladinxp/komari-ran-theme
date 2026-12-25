@@ -9,6 +9,7 @@ import { OverviewV2Page } from '@/pages/OverviewV2'
 import { NodesV2Page } from '@/pages/NodesV2'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { useKomari } from '@/hooks/useKomari'
+import { useTheme } from '@/hooks/useTheme'
 import { useGlobalHistory } from '@/hooks/useGlobalHistory'
 import { MOCK_NODES, MOCK_RECORDS } from '@/data/mock'
 import { ThemeCover } from '@/components/ThemeCover'
@@ -23,26 +24,6 @@ import { setBpsUnitMode, parseBpsUnitMode } from '@/utils/format'
 const V2DemoPage = import.meta.env.DEV
   ? lazy(() => import('@/pages/V2Demo').then((m) => ({ default: m.V2DemoPage })))
   : null
-
-const THEME_KEY = 'ran.theme'
-/** Set to '1' when the user has explicitly picked a theme via the ThemePicker. */
-const THEME_USER_SET_KEY = 'ran.theme.user'
-
-const VALID_THEMES: Theme[] = ['ran-night', 'ran-mist', 'ran-ember', 'ran-sakura', 'ran-lavender', 'ran-tomcat', 'ran-teal', 'ran-midnight', 'ran-mint', 'ran-butter', 'ran-ji']
-
-function isValidTheme(v: unknown): v is Theme {
-  return VALID_THEMES.includes(v as Theme)
-}
-
-function loadTheme(): Theme {
-  try {
-    const v = localStorage.getItem(THEME_KEY)
-    if (isValidTheme(v)) return v
-  } catch {
-    /* ignore */
-  }
-  return 'ran-night'
-}
 
 /** Detect ?cover URL param to render the theme cover card alone (used to generate preview.png). */
 function isCoverMode(): boolean {
@@ -66,13 +47,9 @@ if (
 }
 
 export default function App() {
-  const [theme, setTheme] = useState<Theme>(loadTheme)
-  const handleThemeChange = (t: Theme) => {
-    try { localStorage.setItem(THEME_USER_SET_KEY, '1') } catch { /* ignore */ }
-    setTheme(t)
-  }
   const route = useRoute()
   const { nodes, records, config, conn, ping, lastUpdate } = useKomari()
+  const [theme, handleThemeChange] = useTheme(config?.theme_settings?.default_theme)
 
   // View version (v1 classic vs v2 modern). Reads:
   //   1. user's localStorage preference (highest)
@@ -87,24 +64,6 @@ export default function App() {
     if (route.name === 'v1-overview' || route.name === 'v2-overview') navigate({ name: 'overview' })
     if (route.name === 'v1-nodes' || route.name === 'v2-nodes') navigate({ name: 'nodes' })
   }
-
-  useEffect(() => {
-    document.body.setAttribute('data-theme', theme)
-    try {
-      localStorage.setItem(THEME_KEY, theme)
-    } catch {
-      /* ignore */
-    }
-  }, [theme])
-
-  // 后台 default_theme — 仅在用户从未手动选过主题时生效。
-  useEffect(() => {
-    try {
-      if (localStorage.getItem(THEME_USER_SET_KEY)) return
-    } catch { /* ignore */ }
-    const raw = config?.theme_settings?.default_theme
-    if (isValidTheme(raw)) setTheme(raw)
-  }, [config?.theme_settings?.default_theme])
 
   // 字号档位 — 跟随 Komari 后台 theme_settings.font_scale 实时变化。
   // 写到 <html> 上的 CSS 变量,各组件通过 contentFs() 读取。

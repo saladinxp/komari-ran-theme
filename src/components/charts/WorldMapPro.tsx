@@ -66,6 +66,8 @@ interface PlottedNode {
   y: number
 }
 
+const clampZoom = (z: number) => Math.max(1, Math.min(8, z))
+
 function WorldMapPro_({
   nodes,
   records,
@@ -89,6 +91,7 @@ function WorldMapPro_({
   // 副作用:跨 ±180° 经线的国家(俄罗斯远东、美国阿拉斯加、斐济、
   // 新西兰)多边形可能被切割成横穿地图的窄条,但 110m 数据集里
   // 这种情况影响很小,视觉上可接受。
+  const viewHeight = height * 0.86
   const projection = useMemo(
     () =>
       geoNaturalEarth1()
@@ -151,7 +154,7 @@ function WorldMapPro_({
   const hovered = plotted.find((p) => p.uuid === hoverUuid)
 
   // === 缩放限位 ===
-  const setZoomClamped = (z: number) => setZoom(Math.max(1, Math.min(8, z)))
+  const setZoomClamped = (z: number) => setZoom(clampZoom(z))
 
   // === 拖拽事件 ===
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -163,7 +166,7 @@ function WorldMapPro_({
     if (svgRef.current) {
       const r = svgRef.current.getBoundingClientRect()
       const sx = ((e.clientX - r.left) / r.width) * width
-      const sy = ((e.clientY - r.top) / r.height) * height
+      const sy = ((e.clientY - r.top) / r.height) * viewHeight
       // 反推屏幕坐标→世界坐标(考虑当前 transform)
       const wx = (sx - pan.x) / zoom
       const wy = (sy - pan.y) / zoom
@@ -185,12 +188,19 @@ function WorldMapPro_({
     }
   }
 
-  const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    e.preventDefault()
-    const delta = e.deltaY > 0 ? 0.9 : 1.1
-    const next = zoom * delta
-    setZoomClamped(next)
-  }
+  // React listens for wheel passively, so the page would scroll along with the
+  // zoom. At 1× there is nothing to zoom out of: scrolling down moves the page.
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY > 0 && zoom <= 1) return
+      e.preventDefault()
+      setZoom(clampZoom(zoom * (e.deltaY > 0 ? 0.9 : 1.1)))
+    }
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', onWheel)
+  }, [zoom])
 
   const reset = () => {
     setZoom(1)
@@ -230,10 +240,8 @@ function WorldMapPro_({
         width: '100%',
         height: preview ? '100vh' : undefined,
         background: 'var(--bg-1)',
-        border: preview ? 'none' : '1px solid var(--edge-mid)',
-        boxShadow: preview
-          ? 'none'
-          : 'inset 0 1px 0 var(--edge-bright), inset 0 -1px 0 var(--edge-deep)',
+        // Sits flush in its card, so it shares the card's lower corners.
+        borderRadius: preview ? 0 : '0 0 var(--radius-md) var(--radius-md)',
         overflow: 'hidden',
       }}
     >
@@ -268,11 +276,10 @@ function WorldMapPro_({
           {!preview && (
             <>
               <span>ZOOM · {zoom.toFixed(2)}×</span>
-              <span>PROJECTION · NATURAL EARTH</span>
             </>
           )}
           <span style={{ color: 'var(--accent-bright)' }}>
-            NODES · {plotted.length}/{nodes.length}
+            MAPPED · {plotted.length}/{nodes.length}
           </span>
         </span>
       </div>
@@ -285,8 +292,8 @@ function WorldMapPro_({
 
       <svg
         ref={svgRef}
-        // The preview fills its card and leaves Antarctica out.
-        viewBox={`0 0 ${width} ${preview ? height * 0.86 : height}`}
+        // Antarctica is left out; the preview also fills its card.
+        viewBox={`0 0 ${width} ${viewHeight}`}
         preserveAspectRatio={preview ? 'xMidYMid slice' : 'xMidYMid meet'}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -296,7 +303,6 @@ function WorldMapPro_({
           setHoverUuid(null)
           setHoverCountry(null)
         }}
-        onWheel={onWheel}
         onDoubleClick={reset}
         style={{
           display: 'block',
@@ -457,7 +463,7 @@ function WorldMapPro_({
             position: 'absolute',
             // 注意:tooltip 用百分比定位,跟 svg viewBox 里的坐标对齐
             left: `${((hovered.x * zoom + pan.x) / width) * 100}%`,
-            top: `${((hovered.y * zoom + pan.y) / height) * 100}%`,
+            top: `${((hovered.y * zoom + pan.y) / viewHeight) * 100}%`,
             transform: 'translate(12px, -50%)',
             background: 'var(--bg-1)',
             border: '1px solid var(--edge-mid)',
@@ -588,12 +594,17 @@ function WorldMapPro_({
             bottom: 12,
             display: 'flex',
             flexDirection: 'column',
-            gap: 4,
+            gap: 3,
+            padding: 3,
+            background: 'var(--bg-inset)',
+            border: '1px solid var(--edge-engrave)',
+            borderRadius: 'var(--radius-md)',
+            boxShadow: 'var(--shadow-inset)',
             zIndex: 2,
           }}
         >
-          <ZoomBtn label="+" onClick={() => setZoomClamped(zoom * 1.4)} />
-          <ZoomBtn label="−" onClick={() => setZoomClamped(zoom / 1.4)} />
+          <ZoomBtn label="+" title="zoom in" onClick={() => setZoomClamped(zoom * 1.4)} />
+          <ZoomBtn label="−" title="zoom out" onClick={() => setZoomClamped(zoom / 1.4)} />
           <ZoomBtn label="↺" onClick={reset} title="reset (or double-click map)" />
         </div>
       )}
@@ -646,27 +657,16 @@ function ZoomBtn({
 }: {
   label: string
   onClick: () => void
-  title?: string
+  title: string
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       title={title}
-      style={{
-        width: 30,
-        height: 30,
-        background: 'var(--bg-2)',
-        border: '1px solid var(--edge-mid)',
-        boxShadow: 'inset 0 1px 0 var(--edge-bright), inset 0 -1px 0 var(--edge-deep)',
-        color: 'var(--fg-1)',
-        fontFamily: 'var(--font-mono)',
-        fontSize: 14,
-        cursor: 'pointer',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 0,
-      }}
+      aria-label={title}
+      className="rail-btn"
+      style={{ width: 28, height: 28, padding: 0, justifyContent: 'center', fontSize: 13, letterSpacing: 0 }}
     >
       {label}
     </button>
