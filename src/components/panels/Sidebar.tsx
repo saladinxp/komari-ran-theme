@@ -56,7 +56,7 @@ interface Props {
 export function Sidebar({
   active,
   status,
-  version = 'v2.1.2',
+  version = 'v2.1.3',
   hubTargetUuid,
   crossPage = false,
   mobileOpen = false,
