@@ -1,0 +1,57 @@
+# 发版：Actions → Release → Run workflow，填版本号（例如 v2.1.3）。
+# 只能手动运行，推送代码或标签都不会触发。
+#
+# 发版前先在 main 上准备好：
+#   1. komari-theme.json 的 version 改成新版本，并重新 npm run build（dist/ 随代码提交）
+#   2. docs/releases/vX.Y.Z.md：第一行 "# 标题"，其余是更新说明。没有这个文件就由 GitHub 自动生成说明
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '版本号，例如 v2.1.3'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the version
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || fail "请在 main 分支上运行"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "版本号格式应为 vX.Y.Z"
+          version="v$(jq -r .version komari-theme.json)"
+          [ "$version" = "$TAG" ] || fail "komari-theme.json 里是 $version，和填写的 $TAG 不一致"
+          grep -qF "$TAG" dist/index.html || fail "dist/ 还是旧版本，请先 npm run build 并提交"
+          if gh release view "$TAG" >/dev/null 2>&1; then fail "$TAG 已经发布过了"; fi
+
+      # dist/ is tracked and rebuilt before each release commit, so the zip is
+      # made from the committed files.
+      - name: Package the theme
+        run: zip -rq "komari-ran-theme-$TAG.zip" komari-theme.json preview.png dist/
+
+      - name: Publish the release
+        run: |
+          notes="docs/releases/$TAG.md"
+          if [ -f "$notes" ]; then
+            title="$(sed -n '1s/^# *//p' "$notes")"
+            sed 1d "$notes" > "$RUNNER_TEMP/notes.md"
+            set -- --title "${title:-$TAG}" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            set -- --title "$TAG" --generate-notes
+          fi
+          gh release create "$TAG" "komari-ran-theme-$TAG.zip" --target "$GITHUB_SHA" "$@"
