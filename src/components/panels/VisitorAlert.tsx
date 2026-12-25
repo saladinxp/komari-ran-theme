@@ -70,11 +70,9 @@ function VisitorAlertInner({ onDismiss }: { onDismiss: () => void }) {
   /** 入场扫描线动画是否已完成 — 完成后倒计时才开始走、字段才算"激活" */
   const [entered, setEntered] = useState(false)
   const [closing, setClosing] = useState(false)
-  const [progress, setProgress] = useState(0)
+  const [remainSec, setRemainSec] = useState(AUTO_DISMISS_MS / 1000)
   const [hovered, setHovered] = useState(false)
-  const startTimeRef = useRef<number | null>(null)
   const accumulatedRef = useRef(0)
-  const rafRef = useRef<number | null>(null)
   const sessionStartRef = useRef<string>(formatTime(new Date()))
 
   // mount 后等 2.5 秒才开始入场:
@@ -95,27 +93,20 @@ function VisitorAlertInner({ onDismiss }: { onDismiss: () => void }) {
   // hover 暂停;closing 关闭
   useEffect(() => {
     if (closing || hovered || !visible) {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
-      if (startTimeRef.current !== null) {
-        accumulatedRef.current += performance.now() - startTimeRef.current
-        startTimeRef.current = null
-      }
       return
     }
-    startTimeRef.current = performance.now()
-    const tick = (now: number) => {
-      const elapsed = accumulatedRef.current + (now - (startTimeRef.current ?? now))
-      const pct = Math.min(100, (elapsed / AUTO_DISMISS_MS) * 100)
-      setProgress(pct)
-      if (pct >= 100) {
-        handleClose()
-        return
-      }
-      rafRef.current = requestAnimationFrame(tick)
-    }
-    rafRef.current = requestAnimationFrame(tick)
+    // 进度条由 CSS 动画推进,这里只算秒数 — 每帧 setState 会让整张卡片
+    // 每秒重渲染 60 次。
+    const startedAt = performance.now()
+    const elapsed = () => accumulatedRef.current + (performance.now() - startedAt)
+    const t = setInterval(() => {
+      const left = AUTO_DISMISS_MS - elapsed()
+      setRemainSec(Math.max(0, Math.ceil(left / 1000)))
+      if (left <= 0) handleClose()
+    }, 200)
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      clearInterval(t)
+      accumulatedRef.current = elapsed()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hovered, closing, visible])
@@ -132,7 +123,6 @@ function VisitorAlertInner({ onDismiss }: { onDismiss: () => void }) {
   const handleClose = () => {
     if (closing) return
     setClosing(true)
-    if (rafRef.current) cancelAnimationFrame(rafRef.current)
     setTimeout(onDismiss, 680) // 等离场动画 (640ms) 走完再 unmount
   }
 
@@ -165,11 +155,6 @@ function VisitorAlertInner({ onDismiss }: { onDismiss: () => void }) {
         : tier === 'bad'
           ? 'var(--signal-bad)'
           : 'var(--accent)'
-
-  const remainSec = Math.max(
-    0,
-    Math.ceil((AUTO_DISMISS_MS - (AUTO_DISMISS_MS * progress) / 100) / 1000),
-  )
 
   const ipText = data?.ip || (loading ? '— · — · — · —' : 'UNKNOWN')
   const location = data ? [data.city, data.country].filter(Boolean).join(', ') || '—' : 'resolving …'
@@ -619,7 +604,10 @@ function VisitorAlertInner({ onDismiss }: { onDismiss: () => void }) {
                   left: 0,
                   top: 0,
                   bottom: 0,
-                  width: `${100 - progress}%`,
+                  width: '100%',
+                  transformOrigin: 'left',
+                  animation: visible ? `ranVaCountdown ${AUTO_DISMISS_MS}ms linear forwards` : 'none',
+                  animationPlayState: hovered || closing ? 'paused' : 'running',
                   background: accent,
                   boxShadow: `0 0 4px ${accent}`,
                   transition: 'background 0.4s ease',
@@ -642,6 +630,9 @@ function VisitorAlertInner({ onDismiss }: { onDismiss: () => void }) {
       </div>
 
       <style>{`
+        @keyframes ranVaCountdown {
+          to { transform: scaleX(0); }
+        }
         @keyframes ranVaPulse {
           0%, 100% { opacity: 1; }
           50% { opacity: 0.35; }

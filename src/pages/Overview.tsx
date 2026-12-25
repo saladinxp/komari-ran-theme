@@ -436,7 +436,8 @@ export function OverviewPage({
                   <NodeCardCompact
                     node={node}
                     record={records[node.uuid]}
-                    netSpark={history?.byNode[node.uuid]?.netOut ?? []}
+                    netOutSpark={history?.byNode[node.uuid]?.netOut ?? []}
+                    netInSpark={history?.byNode[node.uuid]?.netIn ?? []}
                     pingSpark={history?.pingByNode[node.uuid] ?? []}
                     pingLoss={history?.pingLossByNode[node.uuid] ?? []}
                     pingStats={history?.pingStatsByNode[node.uuid]}
@@ -567,11 +568,13 @@ export function OverviewPage({
           内部根据 sessionStorage 决定本会话是否实际渲染。
           切到其他页时 Overview 卸载,VisitorAlert 也跟着卸载,
           组件 unmount 时会写入 session 标记,本会话不再弹。 */}
-      <VisitorAlert
-        enabled={
-          (config?.theme_settings?.visitor_alert as string | undefined) !== 'off'
-        }
-      />
+      {nodes.length > 0 && (
+        <VisitorAlert
+          enabled={
+            (config?.theme_settings?.visitor_alert as string | undefined) !== 'off'
+          }
+        />
+      )}
     </div>
   )
 }

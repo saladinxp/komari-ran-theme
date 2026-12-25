@@ -69,7 +69,7 @@ export function RegionDistributionDonut({
           display: 'flex',
           flexDirection: isMobile ? 'column' : 'row',
           alignItems: 'center',
-          gap: isMobile ? 12 : 18,
+          gap: isMobile ? 12 : 14,
         }}
       >
         {/* Donut */}
@@ -155,7 +155,7 @@ export function RegionDistributionDonut({
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 8,
+                gap: 6,
                 fontFamily: 'var(--font-mono)',
                 fontSize: contentFs(11),
               }}
@@ -185,7 +185,7 @@ export function RegionDistributionDonut({
                   color: 'var(--fg-0)',
                   fontWeight: 500,
                   fontVariantNumeric: 'tabular-nums',
-                  minWidth: 22,
+                  minWidth: 16,
                   textAlign: 'right',
                 }}
               >
@@ -195,7 +195,7 @@ export function RegionDistributionDonut({
                 style={{
                   color: 'var(--fg-3)',
                   fontSize: contentFs(10),
-                  minWidth: 48,
+                  minWidth: 44,
                   textAlign: 'right',
                 }}
               >

@@ -34,9 +34,19 @@ const STORAGE_KEY = 'ran.v2.recentEvents'
 const DEFAULT_MAX_EVENTS = 50
 const DEFAULT_RETENTION_MS = 24 * 60 * 60 * 1000  // 24h
 
+/** A degraded / recovered change must hold this long before it is an event, or a
+ *  node hovering around a threshold floods the list with flip-flops. */
+const DEGRADED_HOLD_MS = 60_000
+const BASELINE_MS = 15_000
+
 interface PerNodeState {
   online: boolean
   degraded: boolean
+  /** First seen. Ping data lands a moment after the first record, so the baseline
+   *  is allowed to settle silently for BASELINE_MS. */
+  since: number
+  /** When the live state first differed from `degraded`; undefined while it agrees. */
+  changedAt?: number
 }
 
 function loadEvents(): NodeEvent[] {
@@ -99,14 +109,16 @@ export function useRecentEvents(
 
     for (const node of nodes) {
       const r = records[node.uuid]
-      const isOnline = !!r?.online
+      // Nodes load before live data does. No record yet means unknown, not offline.
+      if (!r) continue
+      const isOnline = !!r.online
       const isDegraded = isOnline && isRecordDegraded(r)
       const prior = priorState[node.uuid]
       const name = node.name ?? node.uuid.slice(0, 8)
 
       // First time seeing this node — just record state, don't emit event
       if (!prior) {
-        priorState[node.uuid] = { online: isOnline, degraded: isDegraded }
+        priorState[node.uuid] = { online: isOnline, degraded: isDegraded, since: now }
         continue
       }
 
@@ -122,19 +134,26 @@ export function useRecentEvents(
         })
       } else if (isOnline) {
         // Online both before and after — check degraded transition
-        if (prior.degraded !== isDegraded) {
-          const kind: EventKind = isDegraded ? 'degraded' : 'recovered'
-          newEvents.push({
-            t: now,
-            uuid: node.uuid,
-            name,
-            kind,
-            message: describe(kind),
-          })
+        if (prior.degraded === isDegraded || now - prior.since < BASELINE_MS) {
+          priorState[node.uuid] = { online: true, degraded: isDegraded, since: prior.since }
+          continue
         }
+        const changedAt = prior.changedAt ?? now
+        if (now - changedAt < DEGRADED_HOLD_MS) {
+          priorState[node.uuid] = { ...prior, changedAt }
+          continue
+        }
+        const kind: EventKind = isDegraded ? 'degraded' : 'recovered'
+        newEvents.push({
+          t: now,
+          uuid: node.uuid,
+          name,
+          kind,
+          message: describe(kind),
+        })
       }
 
-      priorState[node.uuid] = { online: isOnline, degraded: isDegraded }
+      priorState[node.uuid] = { online: isOnline, degraded: isDegraded, since: prior.since }
     }
 
     if (newEvents.length === 0) {

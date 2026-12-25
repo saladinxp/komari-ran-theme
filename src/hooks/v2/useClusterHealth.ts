@@ -4,7 +4,7 @@
  * Formula (deterministic, explainable to users):
  *   score = onlineRatio    * 40    // 40 pts for online ratio
  *         + (1 - avgLoss)  * 30    // 30 pts for low packet loss
- *         + (1 - load/4)   * 20    // 20 pts for low load (load >= 4 → 0)
+ *         + (1 - load/limit) * 20  // 20 pts for low load (limit = max(4, cores))
  *         + (1 - degradedRatio) * 10  // 10 pts for low degraded ratio
  *
  * Grade thresholds:
@@ -56,11 +56,9 @@ export function useClusterHealth(stats: AggregateStats): ClusterHealth {
     const loss = stats.avgLoss ?? 0
     const lossPts = (1 - Math.min(1, Math.max(0, loss))) * 30
 
-    // Component 3: load (20 pts max). load >= 4 → 0 pts.
-    // Per-core load1 isn't normalized in Komari, but typical desktop/server
-    // hardware sits at 1-2 idle, so 4 is a reasonable "saturation" threshold.
-    const load = stats.avgLoad ?? 0
-    const loadPts = Math.max(0, 1 - load / 4) * 20
+    // Component 3: load (20 pts max), relative to each node's own limit so a
+    // 32-core box at load 8 doesn't drag the score down like a 1-core one would.
+    const loadPts = Math.max(0, 1 - (stats.avgLoadRatio ?? 0)) * 20
 
     // Component 4: degraded ratio (10 pts max)
     const degradedPts = (1 - Math.min(1, stats.degradedRatio)) * 10
@@ -78,5 +76,5 @@ export function useClusterHealth(stats: AggregateStats): ClusterHealth {
         degraded: Math.round(degradedPts * 10) / 10,
       },
     }
-  }, [stats.onlineRatio, stats.avgLoss, stats.avgLoad, stats.degradedRatio])
+  }, [stats.onlineRatio, stats.avgLoss, stats.avgLoadRatio, stats.degradedRatio])
 }

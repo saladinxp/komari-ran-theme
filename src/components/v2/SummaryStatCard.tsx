@@ -72,11 +72,12 @@ export function SummaryStatCard({
           display: 'flex',
           alignItems: 'flex-start',
           justifyContent: 'space-between',
-          gap: 12,
+          flexWrap: 'wrap', // the visual drops below the number on phones
+          gap: '6px 12px',
           minHeight: 38,
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: '1 1 0', minWidth: 'min-content' }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
             <span
               style={{

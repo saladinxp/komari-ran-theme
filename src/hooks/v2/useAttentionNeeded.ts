@@ -8,7 +8,7 @@
  *    50  loss > 20%    | 25  loss > 5%
  *    40  cpu > 95%     | 20  cpu > 80%
  *    35  mem > 95%     | 18  mem > 85%
- *    30  load > 8      | 15  load > 4
+ *    30  load > 8      | 15  load > 4      (raised to 2× / 1× cores on bigger boxes)
  *    25  disk > 95%    | 12  disk > 85%
  *    20  expiring < 3d | 10  expiring < 7d  |  5  expiring < 14d
  *
@@ -24,6 +24,7 @@
 import { useMemo } from 'react'
 import type { KomariNode, KomariRecord } from '@/types/komari'
 import { daysUntil, resolveRamPercent } from '@/utils/format'
+import { highLoadLimit } from '@/utils/load'
 
 export type AttentionSeverity = 'critical' | 'warning' | 'info'
 
@@ -54,7 +55,7 @@ function severityFromScore(score: number): AttentionSeverity {
  */
 function fmt(v: number, decimals = 1): string {
   if (Math.abs(v) >= 100) return Math.round(v).toString()
-  return v.toFixed(decimals).replace(/\.?0+$/, '')
+  return String(Number(v.toFixed(decimals)))
 }
 
 function scoreNode(node: KomariNode, record: KomariRecord | undefined): {
@@ -83,8 +84,9 @@ function scoreNode(node: KomariNode, record: KomariRecord | undefined): {
 
   // Load
   if (typeof record.load1 === 'number') {
-    if (record.load1 > 8) hits.push({ score: 30, reason: `负载过高 (load ${fmt(record.load1)})` })
-    else if (record.load1 > 4) hits.push({ score: 15, reason: `负载偏高 (load ${fmt(record.load1)})` })
+    const cores = node.cpu_cores ?? 1
+    if (record.load1 > Math.max(8, cores * 2)) hits.push({ score: 30, reason: `负载过高 (load ${fmt(record.load1)})` })
+    else if (record.load1 > highLoadLimit(node)) hits.push({ score: 15, reason: `负载偏高 (load ${fmt(record.load1)})` })
   }
 
   // Disk

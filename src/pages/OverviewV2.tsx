@@ -118,6 +118,11 @@ export function OverviewV2Page({
   const attention = useAttentionNeeded(nodes, records, { topN: 5 })
   const alertSummary = useAlertSummary(nodes, records, { topN: 5 })
   const regions = useRegionDistribution(nodes)
+  // Not regions.length: the donut folds small regions into one "其他" slice.
+  const regionCount = useMemo(
+    () => new Set(nodes.map((n) => (n.region ?? '').trim()).filter(Boolean)).size,
+    [nodes],
+  )
   const trend = useHealthTrend(health.score)
   const events = useRecentEvents(nodes, records)
   const drawer = useMobileDrawer()
@@ -157,7 +162,12 @@ export function OverviewV2Page({
   // 24h alert count history → 12 bucket bars for ActiveAlertsCard
   const alertVolumeSeries = useAlertHistory(alertSummary.counts.total)
 
-  // 24h total throughput (in+out bytes accumulated) → spark + vs-yesterday delta
+  // Spark: the real 24h series. Delta: accumulated bytes vs. this browser's own
+  // sample from a day ago (Komari keeps no fleet total to compare against).
+  const throughputSpark = useMemo(
+    () => history24.aggregate.netIn.map((v, i) => v + history24.aggregate.netOut[i]),
+    [history24.aggregate],
+  )
   const throughputHistory = useMetricHistory(
     'throughputTotal',
     stats.totalNetUp + stats.totalNetDown,
@@ -238,7 +248,7 @@ export function OverviewV2Page({
       >
         <Topbar
           title={siteName}
-          subtitle={`CLUSTER · ${stats.total} NODES · ${regions.length} REGIONS`}
+          subtitle={`CLUSTER · ${stats.total} NODES · ${regionCount} REGIONS`}
           theme={theme}
           onTheme={onTheme}
           online={stats.online}
@@ -265,7 +275,7 @@ export function OverviewV2Page({
           <StatusStripe
             stats={stats}
             alertCount={alertSummary.counts.total}
-            regionCount={regions.length}
+            regionCount={regionCount}
             isLive={isLive}
             lastUpdate={lastUpdate}
           />
@@ -275,7 +285,7 @@ export function OverviewV2Page({
             style={{
               display: 'grid',
               gridTemplateColumns: isMobile
-                ? '1fr 1fr'
+                ? 'repeat(2, minmax(0, 1fr))'
                 : 'repeat(auto-fit, minmax(160px, 1fr))',
               gap,
             }}
@@ -287,7 +297,7 @@ export function OverviewV2Page({
             />
             <ThroughputSummaryCard
               totalBytes={stats.totalNetUp + stats.totalNetDown}
-              spark={throughputHistory.spark}
+              spark={history24.loading ? undefined : throughputSpark}
               deltaPct={throughputHistory.deltaPct}
             />
             <AvgPacketLossCard
@@ -321,7 +331,9 @@ export function OverviewV2Page({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(230px, 1fr))',
+              gridTemplateColumns: isMobile
+                ? 'minmax(0, 1fr)'
+                : 'repeat(auto-fit, minmax(230px, 1fr))',
               gap,
             }}
           >
@@ -329,13 +341,11 @@ export function OverviewV2Page({
             <AlertSummaryPanel
               summary={alertSummary}
               onAlertClick={(uuid) => setDrawerUuid(uuid)}
-              footerLink={{ label: 'View All Alerts', href: '#/v2/overview' }}
             />
             <RecentEventsPanel
               events={events}
               title="RECENT INCIDENTS"
               onEventClick={(uuid) => setDrawerUuid(uuid)}
-              footerLink={{ label: 'View All Incidents', href: '#/v2/overview' }}
             />
             <HealthTrend7DChart points={trend} currentScore={health.score} />
           </div>
@@ -345,7 +355,7 @@ export function OverviewV2Page({
             style={{
               display: 'grid',
               gridTemplateColumns: isMobile
-                ? '1fr'
+                ? 'minmax(0, 1fr)'
                 : 'repeat(auto-fit, minmax(280px, 1fr))',
               gap,
             }}
@@ -353,14 +363,13 @@ export function OverviewV2Page({
             <AttentionNeededTable
               items={attention}
               onNodeClick={(uuid) => setDrawerUuid(uuid)}
-              footerLink={{ label: 'View All Nodes', href: '#/v2/nodes' }}
+              footerLink={{ label: 'View All Nodes', href: '#/nodes' }}
             />
             <SystemHealthPanel
               conn={conn}
               lastUpdate={lastUpdate}
               recordCount={Object.keys(records).length}
               ping={ping}
-              footerLink={{ label: 'View All Services', href: '#/v2/overview' }}
             />
             <NetworkLossHeatmap nodes={nodes} records={records} />
           </div>
@@ -376,11 +385,13 @@ export function OverviewV2Page({
 
       {/* 访客信息浮卡 — 同 v1 Overview 行为:本会话首次访问右下角浮出,
           10s 后自动消失。后台 theme_settings.visitor_alert='off' 可关闭。 */}
-      <VisitorAlert
-        enabled={
-          (config?.theme_settings?.visitor_alert as string | undefined) !== 'off'
-        }
-      />
+      {nodes.length > 0 && (
+        <VisitorAlert
+          enabled={
+            (config?.theme_settings?.visitor_alert as string | undefined) !== 'off'
+          }
+        />
+      )}
     </div>
   )
 }

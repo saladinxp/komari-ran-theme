@@ -23,6 +23,7 @@
 import { useMemo } from 'react'
 import type { KomariNode, KomariRecord } from '@/types/komari'
 import { daysUntil, resolveRamPercent } from '@/utils/format'
+import { highLoadLimit } from '@/utils/load'
 
 export interface AggregateStats {
   /** Node counts */
@@ -40,6 +41,7 @@ export interface AggregateStats {
   avgMem?: number       // 0..100
   avgDisk?: number      // 0..100
   avgLoad?: number      // raw load1 average
+  avgLoadRatio?: number // load1 against each node's own high-load limit (1 = at the limit)
   avgPing?: number      // ms
   avgLoss?: number      // 0..1 (fraction, NOT percent)
 
@@ -137,6 +139,10 @@ export function useAggregateStats(
       return (r.disk_used / r.disk_total) * 100
     })
     const avgLoad = avgField(onlineRecs, (r) => r.load1)
+    const avgLoadRatio = avgField(
+      nodes.filter((n) => records[n.uuid]?.online),
+      (n) => (records[n.uuid].load1 ?? NaN) / highLoadLimit(n),
+    )
     const avgPing = avgField(onlineRecs, (r) => r.ping)
     // loss in our normalized record is percent (0..100); we expose as fraction
     const avgLossPct = avgField(onlineRecs, (r) => r.loss)
@@ -171,6 +177,7 @@ export function useAggregateStats(
       avgMem,
       avgDisk,
       avgLoad,
+      avgLoadRatio,
       avgPing,
       avgLoss,
       totalTx,

@@ -1,4 +1,5 @@
 import type { LoadHistory, LoadRecord } from '@/api/client'
+import type { KomariNode } from '@/types/komari'
 
 /**
  * Bucket load records into evenly-spaced slots over the last `windowMs`.
@@ -104,6 +105,11 @@ export function bucketLoadHistory(
   }
 
   return series
+}
+
+/** load1 above this is "high": 4, or one per core on machines with more than 4. */
+export function highLoadLimit(node: KomariNode): number {
+  return Math.max(4, node.cpu_cores ?? 0)
 }
 
 /** True if history has any records we can plot. */

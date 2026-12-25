@@ -22,7 +22,7 @@ import { geoNaturalEarth1, geoPath } from 'd3-geo'
 import { feature } from 'topojson-client'
 import type { Topology } from 'topojson-specification'
 import type { FeatureCollection, Geometry, GeoJsonProperties } from 'geojson'
-import topo from 'world-atlas/countries-110m.json'
+import topo from 'world-atlas/land-110m.json'
 
 import type { KomariNode, KomariRecord } from '@/types/komari'
 import { Etch } from '@/components/atoms/Etch'
@@ -30,9 +30,11 @@ import { SerialPlate } from '@/components/atoms/SerialPlate'
 import { contentFs } from '@/utils/fontScale'
 import { nodeToLonLat } from '@/utils/cities'
 
-const COUNTRIES = feature(
+// Coastlines only: at this size country borders are sub-pixel, and the land file
+// is half the bytes and one <path> instead of 177.
+const LAND = feature(
   topo as unknown as Topology,
-  (topo as unknown as Topology).objects.countries,
+  (topo as unknown as Topology).objects.land,
 ) as FeatureCollection<Geometry, GeoJsonProperties>
 
 interface Props {
@@ -155,8 +157,8 @@ export function NetworkLossHeatmap({
               borderRadius: 2,
             }}
           >
-            {/* Country outlines */}
-            {COUNTRIES.features.map((c, i) => (
+            {/* Coastlines */}
+            {LAND.features.map((c, i) => (
               <path
                 key={i}
                 d={path(c) ?? undefined}

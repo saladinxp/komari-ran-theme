@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchNodeLoadHistory, type LoadHistory, type PingHistory, type PingTask, type PingRecord } from '@/api/client'
+import { fetchNodeCapacity, fetchNodeLoadHistory, type LoadHistory, type PingHistory, type PingTask, type PingRecord } from '@/api/client'
 import { fetchNodePing, EMPTY_PING_PLUS, type PingHistoryPlus } from '@/api/ping'
 import { bucketLoadHistory } from '@/utils/load'
 import { pivotFleetLoad } from '@/utils/fleetLoad'
@@ -141,6 +141,8 @@ export function useGlobalHistory(
    * read them.
    */
   skipDiskLoad = false,
+  /** Bump to refetch right away instead of waiting for the next interval. */
+  refreshToken = 0,
 ): GlobalHistoryState {
   const [state, setState] = useState<GlobalHistoryState>({
     byNode: {},
@@ -192,12 +194,15 @@ export function useGlobalHistory(
       // paint. The store answers the same question pre-aggregated in one call:
       // ~0.36MB, ~1.15s, already bucketed.
       const bulkLoad = (await supportsMetricStore())
-        ? await queryFleetLoad(
-            hours,
-            BUCKETS,
-            skipDiskLoad ? FLEET_LOAD_METRICS_NO_DISK : undefined,
-          )
-            .then((series) => pivotFleetLoad(series, BUCKETS))
+        ? await Promise.all([
+            queryFleetLoad(
+              hours,
+              BUCKETS,
+              skipDiskLoad ? FLEET_LOAD_METRICS_NO_DISK : undefined,
+            ),
+            fetchNodeCapacity(),
+          ])
+            .then(([series, capacity]) => pivotFleetLoad(series, BUCKETS, windowMs, capacity))
             .catch(() => undefined)
         : undefined
 
@@ -388,7 +393,7 @@ export function useGlobalHistory(
       clearInterval(t)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, hours, refreshMs, enabled, liveOnly, skipPing, skipDiskLoad])
+  }, [key, hours, refreshMs, enabled, liveOnly, skipPing, skipDiskLoad, refreshToken])
 
   return state
 }

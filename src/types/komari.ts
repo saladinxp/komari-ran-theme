@@ -19,6 +19,9 @@ export interface KomariNode {
   cpu_name?: string
   cpu_model?: string
   cpu_cores?: number
+  /** Installed memory / disk in bytes */
+  mem_total?: number
+  disk_total?: number
   arch?: string
   ip?: string
   region?: string

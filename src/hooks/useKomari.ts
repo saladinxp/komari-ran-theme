@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchMe, fetchNodes, fetchPingHistory, fetchPublic, openLiveSocket } from '@/api/client'
 import type { PingHistory } from '@/api/client'
+import { fetchFleetPing, supportsMetricStore, type NodePingSummary } from '@/api/rpc2'
 import { makeOfflineRecord, normalizeNode, normalizeWsRecord, wsRecordEqual } from '@/api/normalize'
 import type {
   KomariMe,
@@ -20,7 +21,10 @@ interface KomariState {
   me: KomariMe
   conn: ConnStatus
   error: string | null
+  /** Raw global history on Komari < 1.2.6; only `count` is filled above that. */
   ping: PingHistory
+  /** Per-node latency / loss over the last hour. */
+  pingByNode: Map<string, NodePingSummary>
   /** Timestamp of the most recent successful WS message (ms). */
   lastUpdate: number | null
 }
@@ -33,59 +37,55 @@ const INITIAL: KomariState = {
   conn: 'idle',
   error: null,
   ping: { count: 0, tasks: [], records: [] },
+  pingByNode: new Map(),
   lastUpdate: null,
 }
 
 /**
+ * Per-node latency / loss from a global ping history (Komari < 1.2.6). Each
+ * record carries `client = uuid`; `value <= 0` means a lost probe.
+ */
+function summarizePing(ping: PingHistory): Map<string, NodePingSummary> {
+  const acc = new Map<string, { ms: number; valid: number; total: number }>()
+  for (const r of Array.isArray(ping?.records) ? ping.records : []) {
+    if (!r?.client) continue
+    const a = acc.get(r.client) ?? { ms: 0, valid: 0, total: 0 }
+    a.total += 1
+    if (r.value > 0) {
+      a.ms += r.value
+      a.valid += 1
+    }
+    acc.set(r.client, a)
+  }
+  return new Map(
+    [...acc].map(([uuid, a]) => [
+      uuid,
+      { ping: a.valid > 0 ? a.ms / a.valid : undefined, loss: (1 - a.valid / a.total) * 100 },
+    ]),
+  )
+}
+
+/**
  * mergePingIntoRecords — fold per-node ping latency + loss into the live
- * records map. Reads PingHistory.records (each carries `client = uuid`,
- * `value = latency ms`, `value <= 0` meaning a lost ping), groups by uuid,
- * computes the average latency and loss percentage over the recent window,
- * and writes them onto each record's `ping` / `loss` fields.
+ * records map (the WS payload doesn't carry them).
  *
  * Ping data is fetched separately on a 60s interval, so this folds in
  * lazily — first paint may show '—' for ping/loss for a beat. That's fine.
  */
 function mergePingIntoRecords(
   records: Record<string, KomariRecord>,
-  ping: PingHistory,
+  pingByNode: Map<string, NodePingSummary>,
 ): Record<string, KomariRecord> {
-  const pingRecords = Array.isArray(ping?.records) ? ping.records : []
-  if (pingRecords.length === 0) return records
-
-  // Group recent ping samples by uuid. Komari sets `client = uuid` when the
-  // global endpoint /api/records/ping is queried without a uuid filter.
-  const byUuid = new Map<string, { values: number[]; lost: number; total: number }>()
-  for (const r of pingRecords) {
-    const uuid = r?.client
-    if (!uuid) continue
-    let slot = byUuid.get(uuid)
-    if (!slot) {
-      slot = { values: [], lost: 0, total: 0 }
-      byUuid.set(uuid, slot)
-    }
-    slot.total += 1
-    if (r.value > 0) slot.values.push(r.value)
-    else slot.lost += 1
-  }
-
-  if (byUuid.size === 0) return records
-
   // Allocate a new map only when a value actually changes — and only replace
   // a node's record object when its ping/loss differs. This keeps referential
   // equality for unchanged nodes so memoized consumers skip re-rendering.
   let out: Record<string, KomariRecord> | null = null
-  for (const [uuid, slot] of byUuid) {
+  for (const [uuid, { ping, loss }] of pingByNode) {
     const existing = records[uuid]
     if (!existing) continue
-    const avg =
-      slot.values.length === 0
-        ? undefined
-        : slot.values.reduce((a, b) => a + b, 0) / slot.values.length
-    const loss = slot.total > 0 ? (slot.lost / slot.total) * 100 : undefined
-    if (existing.ping === avg && existing.loss === loss) continue
+    if (existing.ping === ping && existing.loss === loss) continue
     if (!out) out = { ...records }
-    out[uuid] = { ...existing, ping: avg, loss }
+    out[uuid] = { ...existing, ping, loss }
   }
   return out ?? records
 }
@@ -131,11 +131,20 @@ export function useKomari(): KomariState {
         setState((prev) => ({ ...prev, error: String(err) }))
       })
 
-    const refreshPing = () => {
-      fetchPingHistory(1).then((ping) => {
-        if (cancelled) return
-        setState((prev) => ({ ...prev, ping }))
-      })
+    const refreshPing = async () => {
+      let ping: PingHistory
+      let pingByNode: Map<string, NodePingSummary>
+      if (await supportsMetricStore()) {
+        const fleet = await fetchFleetPing(1).catch(() => null)
+        if (!fleet) return // keep the last good numbers, try again next minute
+        ping = { count: fleet.samples, tasks: [], records: [] }
+        pingByNode = fleet.byNode
+      } else {
+        ping = await fetchPingHistory(1)
+        pingByNode = summarizePing(ping)
+      }
+      if (cancelled) return
+      setState((prev) => ({ ...prev, ping, pingByNode }))
     }
     refreshPing()
     const pingTimer = setInterval(refreshPing, 60_000)
@@ -185,8 +194,8 @@ export function useKomari(): KomariState {
   // this in a memo (not in the WS handler) so a fresh ping fetch updates
   // every consumer without needing to re-derive WS state.
   const recordsWithPing = useMemo(
-    () => mergePingIntoRecords(state.records, state.ping),
-    [state.records, state.ping],
+    () => mergePingIntoRecords(state.records, state.pingByNode),
+    [state.records, state.pingByNode],
   )
 
   return { ...state, records: recordsWithPing }

@@ -37,9 +37,33 @@ async function getJson<T>(path: string): Promise<T> {
   return body as T
 }
 
-export async function fetchNodes(): Promise<KomariNode[]> {
-  const data = await getJson<KomariNode[]>('/api/nodes')
-  return Array.isArray(data) ? data : []
+/** Installed memory / disk per node, in bytes. */
+export type NodeCapacity = Map<string, { mem: number; disk: number }>
+
+let capacity: Promise<NodeCapacity> | null = null
+
+export function fetchNodes(): Promise<KomariNode[]> {
+  const nodes = getJson<KomariNode[]>('/api/nodes').then((d) => (Array.isArray(d) ? d : []))
+  capacity = nodes.then(
+    (list) =>
+      new Map(list.map((n) => [n.uuid, { mem: n.mem_total ?? 0, disk: n.disk_total ?? 0 }])),
+    () => {
+      capacity = null // let the next caller retry
+      return new Map()
+    },
+  )
+  return nodes
+}
+
+/**
+ * Komari 1.4.x stopped storing memory / disk totals with the history: the
+ * metric store has no `memory.total` / `disk.total`, and /api/records/load
+ * reports `ram_total: 0`. /api/nodes is the only place left that carries them,
+ * and without a total every usage curve is stuck at 0%.
+ */
+export function fetchNodeCapacity(): Promise<NodeCapacity> {
+  if (!capacity) void fetchNodes().catch(() => undefined)
+  return capacity ?? Promise.resolve(new Map())
 }
 
 export async function fetchPublic(): Promise<KomariPublicConfig> {
@@ -144,9 +168,20 @@ export interface LoadHistory {
 
 export async function fetchNodeLoadHistory(uuid: string, hours = 1): Promise<LoadHistory> {
   try {
-    return await getJson<LoadHistory>(
+    const history = await getJson<LoadHistory>(
       `/api/records/load?uuid=${encodeURIComponent(uuid)}&hours=${hours}`,
     )
+    if (!history.records?.some((r) => !r.ram_total || !r.disk_total)) return history
+    const cap = (await fetchNodeCapacity()).get(uuid)
+    if (!cap) return history
+    return {
+      ...history,
+      records: history.records.map((r) => ({
+        ...r,
+        ram_total: r.ram_total || cap.mem,
+        disk_total: r.disk_total || cap.disk,
+      })),
+    }
   } catch {
     return { count: 0, records: [] }
   }

@@ -206,7 +206,7 @@ export function HealthTrend7DChart({
                   letterSpacing="0.12em"
                   opacity="0.75"
                 >
-                  sampling 7-day trend…
+                  sampling…
                 </text>
                 <text
                   x={w / 2}
@@ -218,7 +218,7 @@ export function HealthTrend7DChart({
                   letterSpacing="0.06em"
                   opacity="0.55"
                 >
-                  {visible.length}/3 data points captured
+                  {visible.length}/3 points
                 </text>
               </>
             )}

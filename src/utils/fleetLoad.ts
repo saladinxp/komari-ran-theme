@@ -1,5 +1,6 @@
 import type { MetricSeries } from '@/api/rpc2'
 import type { LoadSeries } from '@/utils/load'
+import type { NodeCapacity } from '@/api/client'
 
 /**
  * Pivot a bulk metric-store response into the per-node bucketed shape the
@@ -19,8 +20,16 @@ import type { LoadSeries } from '@/utils/load'
  *   net.in.rate / net.out.rate           bytes/sec
  *   load.average                         float
  */
-export function pivotFleetLoad(series: MetricSeries[], buckets: number): Record<string, LoadSeries> {
+export function pivotFleetLoad(
+  series: MetricSeries[],
+  buckets: number,
+  windowMs: number,
+  /** Fallback totals for servers that no longer store memory.total / disk.total. */
+  capacity: NodeCapacity,
+): Record<string, LoadSeries> {
   const empty = (): number[] => new Array(buckets).fill(0)
+  const bucketMs = windowMs / buckets
+  const start = Date.now() - windowMs
 
   // metric -> entity -> values, resampled onto `buckets` slots.
   const byMetric = new Map<string, Map<string, number[]>>()
@@ -33,20 +42,20 @@ export function pivotFleetLoad(series: MetricSeries[], buckets: number): Record<
       byMetric.set(s.metric_key, m)
     }
 
-    // The server returns its own point count; stretch or squeeze it onto our
-    // bucket count by index, carrying the last known value across nulls so a
-    // sparse series doesn't punch holes in the line.
-    const pts = s.points
-    const out = empty()
-    if (pts.length > 0) {
-      let carry = 0
-      for (let i = 0; i < buckets; i++) {
-        const idx = Math.min(pts.length - 1, Math.floor((i * pts.length) / buckets))
-        const v = pts[idx]?.value
-        if (v != null) carry = v
-        out[i] = carry
-      }
+    // Place points by timestamp: the server only returns buckets that hold data,
+    // so a node added an hour ago has a handful of points, not a full window.
+    // Gaps carry the last known value; anything before the first point stays 0.
+    const sum = empty()
+    const n = empty()
+    for (const p of s.points ?? []) {
+      const i = Math.floor((new Date(p.time).getTime() - start) / bucketMs)
+      if (p.value == null || !(i >= -1 && i <= buckets)) continue
+      const slot = Math.min(buckets - 1, Math.max(0, i))
+      sum[slot] += p.value
+      n[slot] += 1
     }
+    let carry = 0
+    const out = sum.map((v, i) => (carry = n[i] > 0 ? v / n[i] : carry))
     m.set(s.entity_id, out)
   }
 
@@ -62,9 +71,10 @@ export function pivotFleetLoad(series: MetricSeries[], buckets: number): Record<
   for (const uuid of uuids) {
     const cpu = get('cpu.usage', uuid) ?? empty()
     const memUsed = get('memory.used', uuid)
-    const memTotal = get('memory.total', uuid)
+    const flat = (total?: number) => (total ? new Array<number>(buckets).fill(total) : undefined)
+    const memTotal = get('memory.total', uuid) ?? flat(capacity.get(uuid)?.mem)
     const diskUsed = get('disk.used', uuid)
-    const diskTotal = get('disk.total', uuid)
+    const diskTotal = get('disk.total', uuid) ?? flat(capacity.get(uuid)?.disk)
 
     // bytes → percent, guarding division by a zero/absent total.
     const pct = (used?: number[], total?: number[]): number[] => {

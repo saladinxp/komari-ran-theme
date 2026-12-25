@@ -126,6 +126,48 @@ export async function fetchPingQuality(uuid: string, hours = 24): Promise<PingQu
   return r.stats ?? []
 }
 
+/** Latency / loss of one node over all its ping tasks. */
+export interface NodePingSummary {
+  /** Mean latency (ms) of answered probes; undefined when none answered. */
+  ping?: number
+  /** Lost probes, percent (0..100). */
+  loss?: number
+}
+
+/**
+ * Latency / loss for every node in one request. The REST equivalent,
+ * /api/records/ping without a uuid, is refused by Komari 1.2.6+ ("UUID or
+ * task_id is required").
+ */
+export async function fetchFleetPing(
+  hours = 1,
+): Promise<{ byNode: Map<string, NodePingSummary>; samples: number }> {
+  const r = await rpc2<{ stats?: (PingQualityStat & { entity_id?: string })[] }>(
+    'public:getPingMetricStats',
+    { hours },
+  )
+  const acc = new Map<string, { total: number; valid: number; ms: number }>()
+  let samples = 0
+  for (const s of r.stats ?? []) {
+    if (!s.entity_id || !s.total) continue
+    const a = acc.get(s.entity_id) ?? { total: 0, valid: 0, ms: 0 }
+    const valid = s.valid ?? 0
+    a.total += s.total
+    a.valid += valid
+    a.ms += (s.avg ?? 0) * valid
+    samples += s.total
+    acc.set(s.entity_id, a)
+  }
+  const byNode = new Map<string, NodePingSummary>()
+  for (const [uuid, a] of acc) {
+    byNode.set(uuid, {
+      ping: a.valid > 0 ? a.ms / a.valid : undefined,
+      loss: (1 - a.valid / a.total) * 100,
+    })
+  }
+  return { byNode, samples }
+}
+
 /**
  * Whole-fleet load history in ONE request (Komari 1.2.6+).
  *
@@ -154,8 +196,12 @@ export async function queryFleetLoad(
   maxPoints: number,
   metrics: readonly string[] = FLEET_LOAD_METRICS,
 ): Promise<MetricSeries[]> {
+  // One unknown key makes Komari reject the whole query, and the key set changes
+  // between releases (1.4.x dropped memory.total / disk.total) — so only ask for
+  // what this server defines.
+  const known = await metricKeys()
   return queryMetrics({
-    metricKeys: [...metrics],
+    metricKeys: metrics.filter((k) => known.has(k)),
     // entity_ids omitted → every visible node.
     hours,
     maxPoints,
@@ -181,13 +227,17 @@ export const FLEET_LOAD_METRICS_NO_DISK = [
  * version, so we cannot tell old from new by their success alone — we ask the
  * metric store directly and cache the verdict.
  */
-let metricStoreSupport: Promise<boolean> | null = null
+let metricKeySet: Promise<Set<string>> | null = null
 
-export function supportsMetricStore(): Promise<boolean> {
-  if (!metricStoreSupport) {
-    metricStoreSupport = rpc2<unknown[]>('public:listMetricDefinitions', {})
-      .then((defs) => Array.isArray(defs) && defs.length > 0)
-      .catch(() => false)
+function metricKeys(): Promise<Set<string>> {
+  if (!metricKeySet) {
+    metricKeySet = rpc2<{ name: string }[]>('public:listMetricDefinitions', {})
+      .then((defs) => new Set(Array.isArray(defs) ? defs.map((d) => d.name) : []))
+      .catch(() => new Set<string>())
   }
-  return metricStoreSupport
+  return metricKeySet
+}
+
+export async function supportsMetricStore(): Promise<boolean> {
+  return (await metricKeys()).size > 0
 }

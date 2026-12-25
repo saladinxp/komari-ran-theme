@@ -90,6 +90,7 @@ export function AttentionNeededTable({
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
+        containerType: 'inline-size', // tokens.css hides .attention-extra when narrow
       }}
     >
       <div
@@ -118,6 +119,7 @@ export function AttentionNeededTable({
         </div>
       ) : (
         <table
+          className="attention-table"
           style={{
             width: '100%',
             borderCollapse: 'collapse',
@@ -144,6 +146,7 @@ export function AttentionNeededTable({
               </th>
               {!isMobile && (
                 <th
+                  className="attention-extra"
                   style={{
                     textAlign: 'left',
                     padding: '6px 8px',
@@ -187,6 +190,7 @@ export function AttentionNeededTable({
               </th>
               {!isMobile && (
                 <th
+                  className="attention-extra"
                   style={{
                     textAlign: 'right',
                     padding: '6px 0 6px 8px',
@@ -252,6 +256,7 @@ export function AttentionNeededTable({
                   </td>
                   {!isMobile && (
                     <td
+                      className="attention-extra"
                       style={{
                         padding: '8px',
                         color: isOnline ? 'var(--signal-good)' : 'var(--signal-bad)',
@@ -269,7 +274,8 @@ export function AttentionNeededTable({
                       whiteSpace: 'nowrap',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
-                      maxWidth: 240,
+                      maxWidth: 0,
+                      width: '100%',
                     }}
                     title={it.reasons.join(' · ')}
                   >
@@ -288,6 +294,7 @@ export function AttentionNeededTable({
                   </td>
                   {!isMobile && (
                     <td
+                      className="attention-extra"
                       style={{
                         padding: '8px 0 8px 8px',
                         textAlign: 'right',

@@ -931,6 +931,14 @@ body {
   --map-graticule: rgba(30, 40, 55, 0.09);
 }
 
+/* The Attention table drops STATUS (the issue already says 离线) and LAST SEEN
+   when its card is too narrow for five columns. */
+@container (max-width: 560px) {
+  .attention-table .attention-extra {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

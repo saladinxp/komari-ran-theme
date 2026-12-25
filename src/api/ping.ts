@@ -186,24 +186,37 @@ async function fetchFromMetricStore(
     const records: PingHistory['records'] = []
     const lossByTask: Record<number, LossPoint[]> = {}
 
+    // Komari stores a timed-out probe as latency -1 and averages it in with the
+    // real samples, so a bucket with loss ratio L and mean A really answered in
+    // (A + L) / (1 - L). Uncorrected, lossy links read faster than they are.
+    const lossAt = new Map<string, number>()
+    for (const s of list) {
+      if (s.metric_key !== 'ping.loss') continue
+      for (const p of s.points ?? []) {
+        if (p.value != null) lossAt.set(`${s.tags?.task_id}|${p.time}`, p.value)
+      }
+    }
+
     for (const s of list) {
       const taskId = Number(s.tags?.task_id)
       if (!Number.isFinite(taskId)) continue
       seenTasks.add(taskId)
 
       if (s.metric_key === 'ping.latency_ms') {
-        for (const p of s.points) {
+        for (const p of s.points ?? []) {
           // A null bucket means the server aggregated no sample into that slot
           // — "no data", NOT "the probe failed". Emitting the legacy -1
           // sentinel here would paint every empty bucket as a dropped packet.
           if (p.value == null) continue
-          records.push({ task_id: taskId, time: p.time, value: p.value })
+          const l = lossAt.get(`${s.tags?.task_id}|${p.time}`) ?? 0
+          const value = l > 0 && l < 1 ? (p.value + l) / (1 - l) : p.value
+          records.push({ task_id: taskId, time: p.time, value })
         }
       } else if (s.metric_key === 'ping.loss') {
         // Aggregated: a 0..1 ratio per bucket. Raw: 0 or 1 per probe. Both
         // scale to percent identically — a raw failure is 100% loss for that
         // one probe.
-        lossByTask[taskId] = s.points.map((p) => ({
+        lossByTask[taskId] = (s.points ?? []).map((p) => ({
           time: p.time,
           loss: p.value == null ? null : p.value * 100,
         }))

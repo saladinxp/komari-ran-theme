@@ -83,7 +83,8 @@ export function HealthScoreCard({
           display: 'flex',
           alignItems: 'baseline',
           justifyContent: 'space-between',
-          gap: 10,
+          flexWrap: 'wrap',
+          gap: '4px 10px',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>

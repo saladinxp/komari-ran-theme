@@ -135,10 +135,14 @@ function InlineProgress({
               left: 0,
               top: 0,
               bottom: 0,
-              width: `${Math.min(100, Math.max(0, pct))}%`,
+              // scaleX, not width: this moves every second, and a transform stays
+              // on the compositor instead of forcing layout + paint.
+              width: '100%',
+              transform: `scaleX(${Math.min(100, Math.max(0, pct)) / 100})`,
+              transformOrigin: 'left',
               background: fillColor,
               boxShadow: `0 0 2px ${fillColor}`,
-              transition: 'width 0.3s ease',
+              transition: 'transform 0.3s ease',
             }}
           />
         )}

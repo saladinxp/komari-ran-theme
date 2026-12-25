@@ -11,7 +11,9 @@ import { computeTrafficQuota } from '@/utils/traffic'
 interface Props {
   node: KomariNode
   record?: KomariRecord
-  netSpark?: number[]
+  /** Uplink / downlink history */
+  netOutSpark?: number[]
+  netInSpark?: number[]
   pingSpark?: number[]
   pingLoss?: number[]
   /** Derived ping summary from history (Komari WS frame doesn't carry ping/loss). */
@@ -93,7 +95,7 @@ function MetricCell({
   )
 }
 
-function NodeCardCompact_({ node, record, netSpark = [], pingSpark = [], pingLoss = [], pingStats }: Props) {
+function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pingSpark = [], pingLoss = [], pingStats }: Props) {
   const status = deriveStatus(record)
   const quota = computeTrafficQuota(node, record)
   const offline = status === 'bad'
@@ -257,7 +259,7 @@ function NodeCardCompact_({ node, record, netSpark = [], pingSpark = [], pingLos
               {formatBps(record?.network_tx)}
             </span>
           </div>
-          <Sparkline data={netSpark} width={150} height={14} color="var(--accent)" thickness={1} />
+          <Sparkline data={netOutSpark} width={150} height={14} color="var(--accent)" thickness={1} />
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
@@ -267,7 +269,7 @@ function NodeCardCompact_({ node, record, netSpark = [], pingSpark = [], pingLos
             </span>
           </div>
           <Sparkline
-            data={netSpark.slice().reverse()}
+            data={netInSpark}
             width={150}
             height={14}
             color="var(--signal-good)"

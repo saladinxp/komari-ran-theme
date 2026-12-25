@@ -152,8 +152,13 @@ export function ActiveAlertsCard({
         </span>
       }
       footer={
-        <a
-          href="#/v2/overview"
+        <button
+          type="button"
+          onClick={() =>
+            document
+              .getElementById('alert-summary')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
           style={{
             display: 'inline-block',
             padding: '3px 9px',
@@ -161,14 +166,14 @@ export function ActiveAlertsCard({
             border: '1px solid var(--edge-engrave)',
             borderRadius: 3,
             color: 'var(--fg-1)',
-            textDecoration: 'none',
+            cursor: 'pointer',
             fontSize: contentFs(9),
             letterSpacing: '0.14em',
             fontFamily: 'var(--font-mono)',
           }}
         >
           VIEW ALERTS
-        </a>
+        </button>
       }
     />
   )

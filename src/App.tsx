@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { OverviewPage } from '@/pages/Overview'
 import { NodesPage } from '@/pages/Nodes'
 import { NodeDetailPage } from '@/pages/NodeDetail'
 import { TrafficPage } from '@/pages/Traffic'
 import { BillingPage } from '@/pages/Billing'
 import { HubPage } from '@/pages/Hub'
-import { V2DemoPage } from '@/pages/V2Demo'
 import { OverviewV2Page } from '@/pages/OverviewV2'
 import { NodesV2Page } from '@/pages/NodesV2'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
@@ -15,10 +14,15 @@ import { MOCK_NODES, MOCK_RECORDS } from '@/data/mock'
 import { ThemeCover } from '@/components/ThemeCover'
 import { type Theme } from '@/components/atoms/ThemePicker'
 import { useViewVersion } from '@/components/atoms/ViewVersionSwitcher'
-import { useRoute } from '@/router/route'
+import { navigate, useRoute } from '@/router/route'
 import { applyFontScale, parseFontScale } from '@/utils/fontScale'
 import { applyUiScale, parseUiScale } from '@/utils/uiScale'
 import { setBpsUnitMode, parseBpsUnitMode } from '@/utils/format'
+
+// Component showcase — dev server only, so it is not shipped to visitors.
+const V2DemoPage = import.meta.env.DEV
+  ? lazy(() => import('@/pages/V2Demo').then((m) => ({ default: m.V2DemoPage })))
+  : null
 
 const THEME_KEY = 'ran.theme'
 /** Set to '1' when the user has explicitly picked a theme via the ThemePicker. */
@@ -74,9 +78,15 @@ export default function App() {
   //   1. user's localStorage preference (highest)
   //   2. config.theme_settings.default_view (admin's choice)
   //   3. 'v2' (built-in fallback)
-  const [viewVersion, setViewVersion] = useViewVersion(
+  const [viewVersion, saveViewVersion] = useViewVersion(
     config?.theme_settings?.default_view,
   )
+  const setViewVersion = (v: 'v1' | 'v2') => {
+    saveViewVersion(v)
+    // #/v1/… and #/v2/… pin a version, so leave them or the switch does nothing.
+    if (route.name === 'v1-overview' || route.name === 'v2-overview') navigate({ name: 'overview' })
+    if (route.name === 'v1-nodes' || route.name === 'v2-nodes') navigate({ name: 'nodes' })
+  }
 
   useEffect(() => {
     document.body.setAttribute('data-theme', theme)
@@ -153,7 +163,20 @@ export default function App() {
     () => (useMockFallback ? [] : displayNodes.map((n) => n.uuid)),
     [displayNodes, useMockFallback],
   )
-  const globalHistory = useGlobalHistory(realUuids, 1)
+  // Only the v1 Overview and Traffic read it; every other page brings its own.
+  const onTraffic = route.name === 'traffic'
+  const onV1Overview =
+    route.name === 'v1-overview' ||
+    (viewVersion === 'v1' && (route.name === 'overview' || route.name === '404'))
+  const globalHistory = useGlobalHistory(
+    realUuids,
+    1,
+    60_000,
+    onTraffic || onV1Overview,
+    false,
+    onTraffic, // skipPing — Traffic never plots ping
+    true, // skipDiskLoad — neither page plots disk / load
+  )
 
   const siteName = config?.site_name || config?.sitename || '岚 · Komari'
 
@@ -296,20 +319,23 @@ export default function App() {
       )
 
     case 'v2':
+      if (!V2DemoPage) break
       return (
         <ErrorBoundary scope="v2-demo">
-          <V2DemoPage
-            nodes={displayNodes}
-            records={displayRecords}
-            theme={theme}
-            onTheme={handleThemeChange}
-            siteName={siteName}
-            lastUpdate={lastUpdate}
-            conn={conn}
-            ping={ping}
-            config={config}
-            hubTargetUuid={hubTargetUuid}
-          />
+          <Suspense fallback={null}>
+            <V2DemoPage
+              nodes={displayNodes}
+              records={displayRecords}
+              theme={theme}
+              onTheme={handleThemeChange}
+              siteName={siteName}
+              lastUpdate={lastUpdate}
+              conn={conn}
+              ping={ping}
+              config={config}
+              hubTargetUuid={hubTargetUuid}
+            />
+          </Suspense>
         </ErrorBoundary>
       )
 

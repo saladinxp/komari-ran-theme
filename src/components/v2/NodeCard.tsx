@@ -24,9 +24,11 @@ interface Props {
   style: NodeCardStyle
   node: KomariNode
   record?: KomariRecord
-  /** Net throughput sparkline data — passed through to compact variant.
-   *  Classic variant uses its own internal sparkline via pingSpark. */
+  /** Combined throughput — drawn by the compact variant. */
   netSpark?: number[]
+  /** Split by direction — drawn by the classic variant. */
+  netInSpark?: number[]
+  netOutSpark?: number[]
   pingSpark?: number[]
   pingLoss?: number[]
   pingStats?: { avg?: number; loss: number; taskName?: string }
@@ -39,6 +41,8 @@ function NodeCard_({
   node,
   record,
   netSpark,
+  netInSpark,
+  netOutSpark,
   pingSpark,
   pingLoss,
   pingStats,
@@ -87,6 +91,8 @@ function NodeCard_({
       <NodeCardClassic
         node={node}
         record={record}
+        netInSpark={netInSpark}
+        netOutSpark={netOutSpark}
         pingSpark={pingSpark}
         pingLoss={pingLoss}
         pingStats={pingStats}

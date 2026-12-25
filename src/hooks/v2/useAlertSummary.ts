@@ -15,6 +15,7 @@
 import { useMemo } from 'react'
 import type { KomariNode, KomariRecord } from '@/types/komari'
 import { daysUntil, resolveRamPercent } from '@/utils/format'
+import { highLoadLimit } from '@/utils/load'
 
 export type AlertLevel = 'critical' | 'warning' | 'info'
 
@@ -116,7 +117,7 @@ function evalNode(node: KomariNode, record: KomariRecord | undefined): AlertCand
   }
 
   // High load
-  if (typeof record.load1 === 'number' && record.load1 > 4) {
+  if (typeof record.load1 === 'number' && record.load1 > highLoadLimit(node)) {
     return {
       level: 'warning',
       title: '负载偏高',

@@ -57,6 +57,7 @@ import {
 import { Etch } from '@/components/atoms/Etch'
 import { SerialPlate } from '@/components/atoms/SerialPlate'
 import { contentFs } from '@/utils/fontScale'
+import { highLoadLimit } from '@/utils/load'
 
 type Conn = 'connecting' | 'open' | 'closed' | 'error' | 'idle'
 
@@ -112,7 +113,8 @@ export function NodesV2Page({
   // liveOnly: the card grid renders no ping chart, so the aggregated range
   // would be fetched and discarded — 48KB and a server aggregation per node,
   // all landing during the first paint.
-  const history1h = useGlobalHistory(uuids, 1, 60_000, true, true)
+  const [refreshToken, setRefreshToken] = useState(0)
+  const history1h = useGlobalHistory(uuids, 1, 60_000, true, true, false, true, refreshToken)
 
   // Precompute per-node combined net throughput sparkline arrays, keyed by
   // uuid. Memoized on history1h.byNode (refreshes ~60s) so each array keeps a
@@ -255,7 +257,7 @@ export function NodesV2Page({
     () =>
       nodes.filter((n) => {
         const r = records[n.uuid]
-        return r?.online && typeof r.load1 === 'number' && r.load1 > 4
+        return r?.online && typeof r.load1 === 'number' && r.load1 > highLoadLimit(n)
       }).length,
     [nodes, records],
   )
@@ -447,10 +449,7 @@ export function NodesV2Page({
             <NodesPageActionBar
               visibleNodes={filteredNodes}
               records={records}
-              onRefresh={() => {
-                // Hook will refresh on next interval; no explicit refetch
-                // exposed today. Visual-only feedback via the spinner.
-              }}
+              onRefresh={() => setRefreshToken((t) => t + 1)}
             />
           </div>
 
@@ -530,6 +529,8 @@ export function NodesV2Page({
                         node={n}
                         record={records[n.uuid]}
                         netSpark={netSpark}
+                        netInSpark={history1h.byNode[n.uuid]?.netIn}
+                        netOutSpark={history1h.byNode[n.uuid]?.netOut}
                         pingSpark={history1h.pingByNode[n.uuid]}
                         pingLoss={history1h.pingLossByNode[n.uuid]}
                         pingStats={history1h.pingStatsByNode[n.uuid]}

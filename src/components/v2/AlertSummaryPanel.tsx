@@ -69,6 +69,7 @@ export function AlertSummaryPanel({
 
   return (
     <div
+      id="alert-summary"
       className="precision-card"
       style={{
         padding: '14px 18px',
@@ -92,7 +93,7 @@ export function AlertSummaryPanel({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
+          gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
           gap: 6,
           marginBottom: 12,
         }}
@@ -101,13 +102,14 @@ export function AlertSummaryPanel({
           <div
             key={lv}
             style={{
-              padding: isMobile ? '6px 8px' : '8px 10px',
+              padding: '7px 7px',
               background: LEVEL_BG[lv],
               border: `1px solid ${LEVEL_BORDER[lv]}`,
               borderRadius: 3,
+              // Stacked, so CRITICAL fits a third of the narrowest card.
               display: 'flex',
-              alignItems: 'center',
-              gap: 9,
+              flexDirection: 'column',
+              gap: 5,
             }}
           >
             <span
@@ -128,7 +130,7 @@ export function AlertSummaryPanel({
                 style={{
                   fontFamily: 'var(--font-mono)',
                   fontSize: contentFs(9),
-                  letterSpacing: '0.12em',
+                  letterSpacing: '0.06em',
                   color: LEVEL_COLOR[lv],
                   fontWeight: 600,
                 }}
@@ -200,7 +202,11 @@ export function AlertSummaryPanel({
                   fontFamily: 'var(--font-sans)',
                   fontSize: contentFs(12),
                   whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  minWidth: 0,
                 }}
+                title={a.name}
               >
                 {a.name}
               </span>
