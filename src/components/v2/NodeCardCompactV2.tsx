@@ -207,7 +207,7 @@ function NodeCardCompactV2_({
           >
             {node.name ?? node.uuid.slice(0, 8)}
           </span>
-          {node.region && <Etch color="var(--accent-bright)">{node.region}</Etch>}
+          {node.region && <Etch color="var(--accent-text)">{node.region}</Etch>}
           {node.group && (
             <Etch color="var(--fg-3)" style={{ whiteSpace: 'nowrap' }}>
               {node.group}
@@ -346,7 +346,7 @@ function NodeCardCompactV2_({
       {(labels.bandwidth || labels.traffic) && (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {labels.bandwidth && <Etch color="var(--signal-info)">{labels.bandwidth.value}</Etch>}
-          {labels.traffic && <Etch color="var(--accent-bright)">{labels.traffic.value}</Etch>}
+          {labels.traffic && <Etch color="var(--accent-text)">{labels.traffic.value}</Etch>}
         </div>
       )}
     </div>

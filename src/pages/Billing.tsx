@@ -293,13 +293,13 @@ export function BillingPage({
               <div style={{ padding: '60px 20px', textAlign: 'center' }}>
                 <Etch size={11}>NO BILLING DATA</Etch>
                 <div style={{ marginTop: 12, color: 'var(--fg-2)', fontSize: contentFs(12), lineHeight: 1.7 }}>
-                  在 Komari 节点设置里填入 <span style={{ color: 'var(--accent-bright)', fontFamily: 'var(--font-mono)' }}>price</span>
+                  在 Komari 节点设置里填入 <span style={{ color: 'var(--accent-text)', fontFamily: 'var(--font-mono)' }}>price</span>
                   {' / '}
-                  <span style={{ color: 'var(--accent-bright)', fontFamily: 'var(--font-mono)' }}>billing_cycle</span>
+                  <span style={{ color: 'var(--accent-text)', fontFamily: 'var(--font-mono)' }}>billing_cycle</span>
                   {' / '}
-                  <span style={{ color: 'var(--accent-bright)', fontFamily: 'var(--font-mono)' }}>currency</span>
+                  <span style={{ color: 'var(--accent-text)', fontFamily: 'var(--font-mono)' }}>currency</span>
                   {' / '}
-                  <span style={{ color: 'var(--accent-bright)', fontFamily: 'var(--font-mono)' }}>expired_at</span>
+                  <span style={{ color: 'var(--accent-text)', fontFamily: 'var(--font-mono)' }}>expired_at</span>
                   ,本页将自动汇总成本与续期。
                 </div>
                 <div style={{ marginTop: 8, color: 'var(--fg-3)', fontSize: contentFs(11) }}>
@@ -611,7 +611,7 @@ export function BillingPage({
                     <Numeric value={fmtTotal(totalMonthly)} size={14} />
                   </span>
                   <span>
-                    <Numeric value={fmtTotal(totalAnnual)} size={14} color="var(--accent-bright)" />
+                    <Numeric value={fmtTotal(totalAnnual)} size={14} color="var(--accent-text)" />
                   </span>
                 </div>
               </div>
@@ -637,7 +637,7 @@ export function BillingPage({
                   items={[
                     { label: '12M AVG', value: fmtTotal(trendAvg) },
                     { label: 'PEAK', value: fmtTotal(trendPeak) },
-                    { label: 'CURRENT', value: fmtTotal(totalMonthly), color: 'var(--accent-bright)' },
+                    { label: 'CURRENT', value: fmtTotal(totalMonthly), color: 'var(--accent-text)' },
                   ]}
                 />
                 <Etch size={8.5} color="var(--fg-3)">

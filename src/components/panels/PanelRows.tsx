@@ -157,7 +157,7 @@ export function RailReading({ children, color }: { children: ReactNode; color?: 
       style={{
         fontSize: contentFs(11),
         fontWeight: 600,
-        color: color ?? 'var(--accent-bright)',
+        color: color ?? 'var(--accent-text)',
         whiteSpace: 'nowrap',
       }}
     >

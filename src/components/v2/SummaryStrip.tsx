@@ -59,7 +59,7 @@ interface Props {
 
 const GRADE_COLOR: Record<ClusterHealth['grade'], string> = {
   excellent: 'var(--signal-good)',
-  good: 'var(--accent-bright)',
+  good: 'var(--accent-text)',
   fair: 'var(--signal-warn)',
   poor: 'var(--signal-bad)',
 }
@@ -309,7 +309,7 @@ export function SummaryStrip({
           <>
             <span style={{ color: 'var(--signal-good)' }}>↓ {formatBps(rx)}</span>
             {'  '}
-            <span style={{ color: 'var(--accent-bright)' }}>↑ {formatBps(tx)}</span>
+            <span style={{ color: 'var(--accent-text)' }}>↑ {formatBps(tx)}</span>
           </>
         }
         gauge={

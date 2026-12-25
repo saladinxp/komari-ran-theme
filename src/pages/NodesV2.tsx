@@ -602,7 +602,7 @@ export function NodesV2Page({
                         fontSize: contentFs(10),
                         color:
                           pageSize === s
-                            ? 'var(--accent-bright)'
+                            ? 'var(--accent-text)'
                             : 'var(--fg-3)',
                         cursor: 'pointer',
                         fontWeight: pageSize === s ? 500 : 400,

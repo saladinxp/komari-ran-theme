@@ -25,16 +25,17 @@ export interface RegionSlice {
 }
 
 const DEFAULT_PALETTE = [
-  '#3a5d8f', // info blue
-  '#4a8a64', // good green
-  '#a06820', // accent
-  '#c28840', // accent bright
-  '#7a4f18', // accent dim
+  // Theme colours, ordered so that neighbours stay apart in every theme:
+  // the accent is close to warn in the ambers, to good in Mint, to info in Ji.
+  'var(--accent)',
   '#9b6e8c', // muted purple
-  '#807866', // fg-3 (neutral)
+  'var(--signal-info)',
+  'var(--signal-warn)',
+  'var(--signal-good)',
+  'var(--fg-3)',
 ]
 
-const OTHER_COLOR = '#807866'
+const OTHER_COLOR = 'color-mix(in oklab, var(--fg-3) 50%, var(--bg-2))'
 const UNASSIGNED_NAME = '未分配'
 
 export interface UseRegionDistributionOptions {

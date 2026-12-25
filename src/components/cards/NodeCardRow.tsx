@@ -68,7 +68,7 @@ function NodeCardRow_({ node, record, netSpark = [], pingSpark = [], pingLoss = 
               style={{
                 fontSize: contentFs(9),
                 fontFamily: 'var(--font-mono)',
-                color: 'var(--accent-bright)',
+                color: 'var(--accent-text)',
                 letterSpacing: '0.12em',
               }}
             >
@@ -206,7 +206,7 @@ function PingMiniBar({ data, loss = [] }: { data: number[]; loss?: number[] }) {
   // Bar HEIGHT encodes latency; bar COLOR encodes packet-loss %.
   // Loss tiers: 0%=good, ≤2%=warn, ≤10%=mid, >10%=bad, full-loss=hatched bad.
   const lossColor = (l: number): string =>
-    l > 10 ? 'var(--signal-bad)' : l > 2 ? '#d68a3c' : l > 0 ? 'var(--signal-warn)' : 'var(--signal-good)'
+    l > 10 ? 'var(--signal-bad)' : l > 2 ? 'color-mix(in oklab, var(--signal-warn) 50%, var(--signal-bad))' : l > 0 ? 'var(--signal-warn)' : 'var(--signal-good)'
   return (
     <div style={{ display: 'flex', gap: 1, alignItems: 'flex-end', height: 12 }}>
       {data.map((v, i) => {

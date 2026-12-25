@@ -90,6 +90,8 @@
   --accent: #c28840;
   --accent-dim: #8a5f2c;
   --accent-bright: #e0a55a;
+  --accent-text: var(--accent-bright);
+  --accent-ink: #1a1208;
 
   --signal-good: #6db485;
   --signal-warn: #d9a154;
@@ -148,9 +150,11 @@
   --accent: #a06820;
   --accent-dim: #7a4f18;
   --accent-bright: #c28840;
+  --accent-text: #98621e;
+  --accent-ink: #fffaf2;
 
   --signal-good: #4a8a64;
-  --signal-warn: #b07820;
+  --signal-warn: #ab751f;
   --signal-bad: #a83a30;
   --signal-info: #4a6b90;
 
@@ -197,7 +201,7 @@
   --fg-0: #f5ebe5;
   --fg-1: #d8c4bd;
   --fg-2: #a0857d;
-  --fg-3: #74564f;
+  --fg-3: #80635c;
   --fg-mark: #ffffff;
 
   --txt-engrave: 0 1px 1px rgba(0, 0, 0, 0.4);
@@ -213,6 +217,8 @@
   --accent: #c8853a;
   --accent-dim: #8a5828;
   --accent-bright: #e0a050;
+  --accent-text: var(--accent-bright);
+  --accent-ink: #1a1208;
 
   /* Signal-bad lifted to bright orange-red so it cleanly separates from the
      warm-red ground. signal-warn is fine (amber on warm red works).
@@ -261,7 +267,7 @@
   --fg-0: #3a1820;
   --fg-1: #5a2832;
   --fg-2: #8a5660;
-  --fg-3: #b08490;
+  --fg-3: #9d737e;
   --fg-mark: #000000;
 
   --txt-engrave: 0 1px 1px rgba(255, 255, 255, 0.7);
@@ -276,11 +282,13 @@
   --accent: #c4426a;
   --accent-dim: #8a2e4a;
   --accent-bright: #d85a82;
+  --accent-text: #ba3f65;
+  --accent-ink: #fffaf2;
 
   /* Signal-bad pulled deeper toward burgundy so offline reads clearly
      against pale pink (a generic red would blend). signal-good lifted
      a touch toward green to keep contrast with mauve fg. */
-  --signal-good: #5a9a78;
+  --signal-good: #56896d;
   --signal-warn: #a06a18;
   --signal-bad: #8a2828;
   --signal-info: #4a6b90;
@@ -324,7 +332,7 @@
   --fg-0: #241834;
   --fg-1: #3e2e50;
   --fg-2: #6c5e80;
-  --fg-3: #9a8eaa;
+  --fg-3: #7f738f;
   --fg-mark: #000000;
 
   --txt-engrave: 0 1px 1px rgba(255, 255, 255, 0.65);
@@ -339,11 +347,13 @@
   --accent: #7048a4;
   --accent-dim: #503078;
   --accent-bright: #8a64bc;
+  --accent-text: #7048a4;
+  --accent-ink: #fffaf2;
 
   /* Signal-info pulled deeper toward navy (#2a5a8a) so it doesn't blend
      with the cool-violet ground. signal-good shifted slightly toward
      teal-green to read clean on a cool base. */
-  --signal-good: #3a8a72;
+  --signal-good: #398570;
   --signal-warn: #a06a18;
   --signal-bad: #a83a30;
   --signal-info: #2a5a8a;
@@ -709,8 +719,8 @@ body {
 
   --fg-0: #e8eef4;
   --fg-1: #bcc8d4;
-  --fg-2: #869aae;
-  --fg-3: #5e7286;
+  --fg-2: #b0becc;
+  --fg-3: #8d9cab;
   --fg-mark: #ffffff;
 
   --txt-engrave: 0 1px 1px rgba(0, 0, 0, 0.5);
@@ -723,10 +733,12 @@ body {
   --accent: #e8a458;
   --accent-dim: #c4823a;
   --accent-bright: #f0bc78;
+  --accent-text: var(--accent-bright);
+  --accent-ink: #1a1208;
 
   --signal-good: #88b8a8;
   --signal-warn: #d4a840;
-  --signal-bad: #d86050;
+  --signal-bad: #f28474;
   --signal-info: #6a9fd0;
 
   --shadow-card:
@@ -743,6 +755,11 @@ body {
 
   --grid-line: rgba(210, 224, 238, 0.06);
   --grid-line-strong: rgba(210, 224, 238, 0.12);
+
+  --map-land: #35475a;
+  --map-land-hover: #44596d;
+  --map-border: rgba(225, 238, 250, 0.26);
+  --map-graticule: rgba(225, 238, 250, 0.08);
 }
 
 /* ── ran-teal (deep teal) ─────────────────────────────────── */
@@ -756,8 +773,8 @@ body {
 
   --fg-0: #e8f0ee;
   --fg-1: #bcc8c5;
-  --fg-2: #82938f;
-  --fg-3: #5a6b67;
+  --fg-2: #a3b1ad;
+  --fg-3: #83928e;
   --fg-mark: #ffffff;
 
   --txt-engrave: 0 1px 1px rgba(0, 0, 0, 0.5);
@@ -770,10 +787,12 @@ body {
   --accent: #e8a458;
   --accent-dim: #c4823a;
   --accent-bright: #f0bc78;
+  --accent-text: var(--accent-bright);
+  --accent-ink: #1a1208;
 
   --signal-good: #7ec0a0;
   --signal-warn: #d4a840;
-  --signal-bad: #d86050;
+  --signal-bad: #ea7664;
   --signal-info: #5a9ec0;
 
   --shadow-card:
@@ -790,6 +809,11 @@ body {
 
   --grid-line: rgba(220, 240, 234, 0.06);
   --grid-line-strong: rgba(220, 240, 234, 0.12);
+
+  --map-land: #274145;
+  --map-land-hover: #345358;
+  --map-border: rgba(220, 245, 240, 0.24);
+  --map-graticule: rgba(220, 245, 240, 0.08);
 }
 
 /* ── ran-midnight (deep navy) ─────────────────────────────── */
@@ -804,7 +828,7 @@ body {
   --fg-0: #e8eef8;
   --fg-1: #bcc8dc;
   --fg-2: #7a8aa8;
-  --fg-3: #4e5c78;
+  --fg-3: #606e87;
   --fg-mark: #ffffff;
 
   --txt-engrave: 0 1px 1px rgba(0, 0, 0, 0.6);
@@ -817,6 +841,8 @@ body {
   --accent: #e0a55a;
   --accent-dim: #bc8438;
   --accent-bright: #f0be78;
+  --accent-text: var(--accent-bright);
+  --accent-ink: #1a1208;
 
   --signal-good: #5ab088;
   --signal-warn: #d4a840;
@@ -837,6 +863,11 @@ body {
 
   --grid-line: rgba(200, 220, 255, 0.06);
   --grid-line-strong: rgba(200, 220, 255, 0.12);
+
+  --map-land: #1a2642;
+  --map-land-hover: #263556;
+  --map-border: rgba(215, 228, 255, 0.24);
+  --map-graticule: rgba(215, 228, 255, 0.07);
 }
 
 /* ── ran-mint (pale mint) ─────────────────────────────────── */
@@ -850,8 +881,8 @@ body {
 
   --fg-0: #0e2a22;
   --fg-1: #1c4438;
-  --fg-2: #4e766a;
-  --fg-3: #82a294;
+  --fg-2: #4d7469;
+  --fg-3: #658478;
   --fg-mark: #000000;
 
   --txt-engrave: 0 1px 1px rgba(255, 255, 255, 0.65);
@@ -864,8 +895,10 @@ body {
   --accent: #2e8870;
   --accent-dim: #1e6858;
   --accent-bright: #3aa888;
+  --accent-text: #267864;
+  --accent-ink: #1a1208;
 
-  --signal-good: #3a9060;
+  --signal-good: #398d5e;
   --signal-warn: #a07018;
   --signal-bad: #c03828;
   --signal-info: #2a6898;
@@ -884,6 +917,11 @@ body {
 
   --grid-line: rgba(20, 70, 55, 0.07);
   --grid-line-strong: rgba(20, 70, 55, 0.14);
+
+  --map-land: #cfe5da;
+  --map-land-hover: #bcd8ca;
+  --map-border: rgba(20, 70, 55, 0.30);
+  --map-graticule: rgba(20, 70, 55, 0.10);
 }
 
 /* ── ran-butter (warm cream) ──────────────────────────────── */
@@ -897,8 +935,8 @@ body {
 
   --fg-0: #3a2c0c;
   --fg-1: #5e4818;
-  --fg-2: #8e7438;
-  --fg-3: #b5a06c;
+  --fg-2: #826a32;
+  --fg-3: #8f7c4e;
   --fg-mark: #000000;
 
   --txt-engrave: 0 1px 1px rgba(255, 255, 255, 0.65);
@@ -911,9 +949,11 @@ body {
   --accent: #c4881c;
   --accent-dim: #a06a10;
   --accent-bright: #dea030;
+  --accent-text: #93620f;
+  --accent-ink: #1a1208;
 
-  --signal-good: #7a9c40;
-  --signal-warn: #c07818;
+  --signal-good: #6e8736;
+  --signal-warn: #b17017;
   --signal-bad: #c03828;
   --signal-info: #2a6898;
 
@@ -931,6 +971,11 @@ body {
 
   --grid-line: rgba(80, 55, 10, 0.07);
   --grid-line-strong: rgba(80, 55, 10, 0.14);
+
+  --map-land: #eee0b4;
+  --map-land-hover: #e4d29a;
+  --map-border: rgba(90, 65, 10, 0.32);
+  --map-graticule: rgba(90, 65, 10, 0.10);
 }
 
 /* ── ran-ji (霁 — clear-sky white, blue accent) ───────────────
@@ -961,9 +1006,11 @@ body {
   --accent: #2f6fd6;
   --accent-dim: #2358b0;
   --accent-bright: #4a86e8;
+  --accent-text: #2f6fd6;
+  --accent-ink: #fffaf2;
 
-  --signal-good: #3f9c6a;
-  --signal-warn: #c08420;
+  --signal-good: #3d9566;
+  --signal-warn: #b07a20;
   --signal-bad: #cf4a3e;
   --signal-info: #3f6fb0;
 

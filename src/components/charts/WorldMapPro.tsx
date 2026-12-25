@@ -269,7 +269,7 @@ function WorldMapPro_({
         }}
       >
         <span>
-          <span style={{ color: 'var(--accent-bright)' }}>● </span>
+          <span style={{ color: 'var(--accent-text)' }}>● </span>
           GEO TRACKING · GLOBAL FLEET
         </span>
         <span style={{ display: 'flex', gap: 16 }}>
@@ -278,7 +278,7 @@ function WorldMapPro_({
               <span>ZOOM · {zoom.toFixed(2)}×</span>
             </>
           )}
-          <span style={{ color: 'var(--accent-bright)' }}>
+          <span style={{ color: 'var(--accent-text)' }}>
             MAPPED · {plotted.length}/{nodes.length}
           </span>
         </span>
@@ -482,7 +482,7 @@ function WorldMapPro_({
               alignItems: 'center',
               gap: 6,
               marginBottom: 4,
-              color: hovered.uuid === activeUuid ? 'var(--accent-bright)' : 'var(--fg-0)',
+              color: hovered.uuid === activeUuid ? 'var(--accent-text)' : 'var(--fg-0)',
             }}
           >
             <span
@@ -534,7 +534,7 @@ function WorldMapPro_({
                 paddingTop: 6,
                 borderTop: '1px solid var(--edge-engrave)',
                 fontSize: 9,
-                color: 'var(--accent-bright)',
+                color: 'var(--accent-text)',
                 letterSpacing: '0.18em',
               }}
             >

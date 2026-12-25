@@ -269,7 +269,7 @@ export default function MapApp() {
                   textAlign: 'center',
                 }}
               >
-                <span style={{ display: 'inline-flex', color: 'var(--accent-bright)' }}>{Icon.globe}</span>
+                <span style={{ display: 'inline-flex', color: 'var(--accent-text)' }}>{Icon.globe}</span>
                 <Etch>DESKTOP RECOMMENDED</Etch>
                 <span style={{ maxWidth: 280, fontSize: 12, lineHeight: 1.6, color: 'var(--fg-2)' }}>
                   地图需要拖拽和缩放，在桌面端查看更合适。各地区的节点见下方。

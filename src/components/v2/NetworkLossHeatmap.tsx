@@ -38,11 +38,15 @@ const LAND = feature(
 
 const GRATICULE = geoGraticule10()
 
+// Steps between the theme's own signal colours, so the scale follows the theme.
+const LOSS_MILD = 'color-mix(in oklab, var(--signal-good) 50%, var(--signal-warn))'
+const LOSS_HIGH = 'color-mix(in oklab, var(--signal-warn) 50%, var(--signal-bad))'
+
 const SCALE = [
   { color: 'var(--signal-good)', label: '<0.1%' },
-  { color: '#a0b03a', label: '0.1–0.5' },
+  { color: LOSS_MILD, label: '0.1–0.5' },
   { color: 'var(--signal-warn)', label: '0.5–1' },
-  { color: '#d97a3a', label: '1–2' },
+  { color: LOSS_HIGH, label: '1–2' },
   { color: 'var(--signal-bad)', label: '>2%' },
 ]
 
@@ -67,9 +71,9 @@ interface Bubble {
 function colorForLoss(loss: number, online: boolean): string {
   if (!online) return 'var(--signal-bad)'
   if (loss > 2) return 'var(--signal-bad)'
-  if (loss > 1) return '#d97a3a'
+  if (loss > 1) return LOSS_HIGH
   if (loss > 0.5) return 'var(--signal-warn)'
-  if (loss > 0.1) return '#a0b03a'
+  if (loss > 0.1) return LOSS_MILD
   return 'var(--signal-good)'
 }
 

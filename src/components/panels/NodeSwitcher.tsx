@@ -250,7 +250,7 @@ export function NodeSwitcher({
                           fontFamily: 'var(--font-sans)',
                           fontSize: contentFs(12),
                           fontWeight: isCurrent ? 600 : 500,
-                          color: isCurrent ? 'var(--accent-bright)' : 'var(--fg-0)',
+                          color: isCurrent ? 'var(--accent-text)' : 'var(--fg-0)',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
@@ -269,7 +269,7 @@ export function NodeSwitcher({
                         style={{
                           fontFamily: 'var(--font-mono)',
                           fontSize: contentFs(9),
-                          color: 'var(--accent-bright)',
+                          color: 'var(--accent-text)',
                           letterSpacing: '0.18em',
                         }}
                       >

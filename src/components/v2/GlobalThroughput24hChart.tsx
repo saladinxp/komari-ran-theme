@@ -171,7 +171,7 @@ export function GlobalThroughput24hChart({
             <Readout
               arrow="↑"
               label="Out"
-              color="var(--accent-bright)"
+              color="var(--accent-text)"
               series={netOut}
               total={totalOut}
             />

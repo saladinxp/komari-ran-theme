@@ -253,7 +253,7 @@ function NodeCardSlim({ node, record }: NodeCardSlimProps) {
                   style={{
                     fontFamily: 'var(--font-mono)',
                     fontSize: 8.5,
-                    color: 'var(--accent-bright)',
+                    color: 'var(--accent-text)',
                     letterSpacing: '0.1em',
                     padding: '1px 5px',
                     border: '1px solid var(--edge-engrave)',
@@ -398,7 +398,7 @@ function SortBar({ sortKey, sortDir, onSort }: SortBarProps) {
               textTransform: 'uppercase',
               padding: '4px 8px',
               background: active ? 'var(--bg-0)' : 'transparent',
-              color: active ? 'var(--accent-bright)' : 'var(--fg-2)',
+              color: active ? 'var(--accent-text)' : 'var(--fg-2)',
               border: '1px solid',
               borderColor: active ? 'var(--accent)' : 'var(--edge-engrave)',
               cursor: 'pointer',

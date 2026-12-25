@@ -223,7 +223,7 @@ export function NodeRowTable({
                         {n.name ?? n.uuid.slice(0, 8)}
                       </span>
                       {n.region && (
-                        <Etch color="var(--accent-bright)" style={{ marginLeft: 8 }}>
+                        <Etch color="var(--accent-text)" style={{ marginLeft: 8 }}>
                           {n.region}
                         </Etch>
                       )}

@@ -276,7 +276,7 @@ export function NodesPageActionBar({
             background: 'var(--bg-0)',
             border: '1px solid var(--accent)',
             borderRadius: 3,
-            color: 'var(--accent-bright)',
+            color: 'var(--accent-text)',
             fontFamily: 'var(--font-mono)',
             fontSize: contentFs(10),
             letterSpacing: '0.06em',

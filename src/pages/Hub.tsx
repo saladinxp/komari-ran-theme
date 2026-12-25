@@ -434,7 +434,7 @@ function TelemetryBar({ record, online }: { record?: KomariRecord; online: boole
     {
       label: 'NET ↑',
       value: online ? formatBps(record?.network_tx ?? 0) : '—',
-      color: 'var(--accent-bright)',
+      color: 'var(--accent-text)',
     },
     {
       label: 'NET ↓',
@@ -943,7 +943,7 @@ export function HubPage({
             style={{
               fontFamily: 'var(--font-mono)',
               fontSize: contentFs(11),
-              color: 'var(--accent-bright)',
+              color: 'var(--accent-text)',
               letterSpacing: '0.15em',
               fontVariantNumeric: 'tabular-nums',
             }}

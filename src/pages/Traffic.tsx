@@ -443,7 +443,7 @@ export function TrafficPage({
                     </span>
                     <span
                       className="traffic-col-tx"
-                      style={{ textAlign: 'right', color: 'var(--accent-bright)' }}
+                      style={{ textAlign: 'right', color: 'var(--accent-text)' }}
                     >
                       {formatBytes(t.tx)}
                     </span>

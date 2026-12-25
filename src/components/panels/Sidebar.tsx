@@ -200,7 +200,7 @@ export function Sidebar({
                 fontFamily: 'var(--font-mono)',
                 fontWeight: 700,
                 fontSize: 11,
-                color: '#1a1208',
+                color: 'var(--accent-ink)',
               }}
             >
               岚
@@ -287,7 +287,7 @@ export function Sidebar({
                 <span
                   style={{
                     display: 'inline-flex',
-                    color: isActive ? 'var(--accent-bright)' : 'var(--fg-2)',
+                    color: isActive ? 'var(--accent-text)' : 'var(--fg-2)',
                   }}
                 >
                   {item.icon}
@@ -329,7 +329,7 @@ export function Sidebar({
               transition: 'color 0.15s, background 0.15s, border-color 0.15s',
             }}
             onMouseEnter={(e) => {
-              e.currentTarget.style.color = 'var(--accent-bright)'
+              e.currentTarget.style.color = 'var(--accent-text)'
               e.currentTarget.style.background = 'var(--bg-2)'
               e.currentTarget.style.borderColor = 'var(--edge-mid)'
             }}

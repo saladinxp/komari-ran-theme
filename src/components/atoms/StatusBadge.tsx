@@ -33,7 +33,7 @@ const COLOR: Record<Status, { bg: string; fg: string; border: string }> = {
   idle: { bg: 'var(--bg-3)', fg: 'var(--fg-2)', border: 'var(--edge-mid)' },
   accent: {
     bg: 'color-mix(in oklab, var(--accent) 16%, transparent)',
-    fg: 'var(--accent-bright)',
+    fg: 'var(--accent-text)',
     border: 'color-mix(in oklab, var(--accent) 35%, transparent)',
   },
 }

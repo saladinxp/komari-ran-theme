@@ -44,7 +44,7 @@ export function PanelFooterLink({ label, href, onClick }: Props) {
 
   const onEnter = (e: React.MouseEvent<HTMLElement>) => {
     const el = e.currentTarget as HTMLElement
-    el.style.color = 'var(--accent-bright)'
+    el.style.color = 'var(--accent-text)'
     const arrow = el.querySelector('[data-arrow]') as HTMLElement | null
     if (arrow) arrow.style.transform = 'translateX(2px)'
   }

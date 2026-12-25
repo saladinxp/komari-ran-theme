@@ -537,7 +537,7 @@ function VisitorAlertInner({ onDismiss }: { onDismiss: () => void }) {
               label="LINK TYPE"
               value={linkType}
               mono
-              valueColor={data?.proxy === 'yes' ? 'var(--signal-warn)' : 'var(--accent-bright)'}
+              valueColor={data?.proxy === 'yes' ? 'var(--signal-warn)' : 'var(--accent-text)'}
               bold
             />
           </div>

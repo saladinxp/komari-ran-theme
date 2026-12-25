@@ -200,7 +200,7 @@ function FilterDropdown({ spec }: { spec: FilterSpec }) {
           boxShadow: 'inset 0 1px 0 var(--edge-deep)',
           fontFamily: 'var(--font-mono)',
           fontSize: contentFs(10),
-          color: isAll ? 'var(--fg-2)' : 'var(--accent-bright)',
+          color: isAll ? 'var(--fg-2)' : 'var(--accent-text)',
           letterSpacing: '0.08em',
           cursor: 'pointer',
           whiteSpace: 'nowrap',
@@ -209,7 +209,7 @@ function FilterDropdown({ spec }: { spec: FilterSpec }) {
         <Etch>{spec.label}</Etch>
         <span
           style={{
-            color: isAll ? 'var(--fg-1)' : 'var(--accent-bright)',
+            color: isAll ? 'var(--fg-1)' : 'var(--accent-text)',
             fontWeight: 500,
           }}
         >
@@ -257,7 +257,7 @@ function FilterDropdown({ spec }: { spec: FilterSpec }) {
                   borderRadius: 2,
                   fontFamily: 'var(--font-mono)',
                   fontSize: contentFs(11),
-                  color: active ? 'var(--accent-bright)' : 'var(--fg-1)',
+                  color: active ? 'var(--accent-text)' : 'var(--fg-1)',
                   cursor: 'pointer',
                   textAlign: 'left',
                   letterSpacing: '0.04em',

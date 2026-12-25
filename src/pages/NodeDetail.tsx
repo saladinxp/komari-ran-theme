@@ -244,7 +244,7 @@ export function NodeDetailPage({
                     style={{
                       fontFamily: 'var(--font-mono)',
                       fontSize: contentFs(11),
-                      color: 'var(--accent-bright)',
+                      color: 'var(--accent-text)',
                       letterSpacing: '0.1em',
                     }}
                   >
@@ -639,7 +639,7 @@ export function NodeDetailPage({
                         {
                           data: buckets.netOut,
                           label: '↑ TX',
-                          color: 'var(--accent-bright)',
+                          color: 'var(--accent-text)',
                           formatGradId: 'ndt-netup',
                         },
                         {

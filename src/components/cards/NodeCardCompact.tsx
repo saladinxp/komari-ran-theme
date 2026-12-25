@@ -133,7 +133,7 @@ function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pin
                 style={{
                   fontSize: contentFs(9),
                   fontFamily: 'var(--font-mono)',
-                  color: 'var(--accent-bright)',
+                  color: 'var(--accent-text)',
                   letterSpacing: '0.12em',
                 }}
               >
@@ -239,7 +239,7 @@ function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pin
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-            <span style={{ fontSize: contentFs(11), color: 'var(--accent-bright)', fontFamily: 'var(--font-mono)' }}>↑ 上行</span>
+            <span style={{ fontSize: contentFs(11), color: 'var(--accent-text)', fontFamily: 'var(--font-mono)' }}>↑ 上行</span>
             <span className="mono tnum" style={{ fontSize: contentFs(11), color: 'var(--fg-0)' }}>
               {formatBps(record?.network_tx)}
             </span>
@@ -318,14 +318,14 @@ function NodeCardCompact_({ node, record, netOutSpark = [], netInSpark = [], pin
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <span style={{ color: 'var(--fg-2)', fontFamily: 'var(--font-mono)' }}>在线</span>
-          <span className="mono tnum" style={{ color: 'var(--accent-bright)' }}>{formatUptimeShort(record?.uptime)}</span>
+          <span className="mono tnum" style={{ color: 'var(--accent-text)' }}>{formatUptimeShort(record?.uptime)}</span>
         </div>
       </div>
 
       {(labels.bandwidth || labels.traffic) && (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {labels.bandwidth && <Etch color="var(--signal-info)">{labels.bandwidth.value}</Etch>}
-          {labels.traffic && <Etch color="var(--accent-bright)">{labels.traffic.value}</Etch>}
+          {labels.traffic && <Etch color="var(--accent-text)">{labels.traffic.value}</Etch>}
         </div>
       )}
     </div>
@@ -337,7 +337,7 @@ const PING_SLOTS = 60
 /** Static ping bar — height encodes latency, color encodes packet-loss %. */
 function PingBar({ data, loss = [] }: { data: number[]; loss?: number[] }) {
   const lossColor = (l: number): string =>
-    l > 10 ? 'var(--signal-bad)' : l > 2 ? '#d68a3c' : l > 0 ? 'var(--signal-warn)' : 'var(--signal-good)'
+    l > 10 ? 'var(--signal-bad)' : l > 2 ? 'color-mix(in oklab, var(--signal-warn) 50%, var(--signal-bad))' : l > 0 ? 'var(--signal-warn)' : 'var(--signal-good)'
   // Always PING_SLOTS wide, so a node with little history gets a short run of
   // fine bars at the right instead of a few wide blocks.
   const blank = Math.max(0, PING_SLOTS - data.length)

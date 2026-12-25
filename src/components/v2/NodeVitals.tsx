@@ -232,7 +232,7 @@ export function NodeVitals({ node, record }: { node: KomariNode; record?: Komari
           {
             label: '↑ OUTBOUND',
             value: record?.network_tx ? formatBps(record.network_tx) : '—',
-            color: 'var(--accent-bright)',
+            color: 'var(--accent-text)',
           },
           {
             label: '↓ INBOUND',
